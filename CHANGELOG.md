@@ -16,12 +16,6 @@ empty value, like `/?settings=`
 
 - A region that is a layer and has a page of its own shows that page when its
 open child is removed from the tree. Before it was closed
-- Open regions at their own page and reopen them
-
-A region that is a layer can be open at a page of its own
-*LAST* opens a closed region where it was closed
-The saved state keeps both
-Co-Authored-By: Claude Opus 5.6 [noreply@anthropic.com](mailto:noreply@anthropic.com)
 
 ## 4.0.0 - 2026-12-23
 
