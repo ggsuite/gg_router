@@ -285,4 +285,47 @@ void main() {
       expect(errors, isEmpty);
     });
   });
+
+  group('GgRouteUri of a region with a page of its own', () {
+    late GgRouteTreeNode root;
+    late GgRouteTreeNode settings;
+
+    setUp(() {
+      root = GgRouteTreeNode.fromTree(
+        treeWithOverlay(),
+        scheme: GgRouteScheme.example(),
+      )..navigateTo('/home');
+      settings = root.regions.single;
+    });
+
+    test('names the region with an empty value', () {
+      settings.navigateTo('.');
+      expect('${root.uri}', '/home?settings=');
+      settings.navigateTo('/about');
+      expect('${root.uri}', '/home?settings=about');
+      settings.close();
+      expect('${root.uri}', '/home');
+    });
+
+    for (final uri in ['/garden?settings=', '/garden?settings']) {
+      test('$uri opens the region at its page', () {
+        root.navigateToUri(Uri.parse(uri));
+        expect(settings.isOpen, isTrue);
+        expect(settings.stagedChild, isNull);
+        expect('${root.uri}', '/garden?settings=');
+      });
+    }
+
+    test('leads from a child back to the page', () {
+      settings.navigateTo('/about');
+      root.navigateToUri(Uri.parse('/home?settings='));
+      expect('${root.uri}', '/home?settings=');
+    });
+
+    test('closes the region when it is not named', () {
+      settings.navigateTo('.');
+      root.navigateToUri(Uri.parse('/home'));
+      expect(settings.isOpen, isFalse);
+    });
+  });
 }

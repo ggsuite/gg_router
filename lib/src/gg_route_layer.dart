@@ -45,7 +45,7 @@ extension GgRouteLayers on GgRouteTreeNode {
   /// The layers of the region this root node belongs to, the lowest first.
   /// It is empty when the region is closed.
   List<GgRouteLayer> get layers {
-    final isClosed = isLayer && stagedChild == null;
+    final isClosed = isLayer && (isRegion ? !isOpen : stagedChild == null);
     if (isClosed) {
       return const [];
     }

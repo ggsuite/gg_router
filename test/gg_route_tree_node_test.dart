@@ -2160,4 +2160,263 @@ void main() {
       });
     });
   });
+
+  group('GgRouteTreeNode of a region with a page of its own', () {
+    late Tree<Json> tree;
+    late GgRouteTreeNode root;
+    late GgRouteTreeNode settings;
+
+    void init({Json data = const {}, Tree<Json>? given}) {
+      tree = given ?? treeWithOverlay(data: data);
+      root = GgRouteTreeNode.fromTree(tree, scheme: GgRouteScheme.example());
+      root.navigateTo('/home');
+      settings = root.regions.single;
+    }
+
+    setUp(init);
+    tearDown(() => root.dispose());
+
+    group('isOpen', () {
+      test('is false until the region is opened', () {
+        expect(settings.isOpen, isFalse);
+        expect(root.isOpen, isTrue);
+      });
+
+      final ways = <String, void Function()>{
+        'navigateToTree(region)': () => root.navigateToTree(settings.tree),
+        "navigateTo('.')": () => settings.navigateTo('.'),
+        "navigateTo('/')": () => settings.navigateTo('/'),
+      };
+      for (final MapEntry(key: way, value: open) in ways.entries) {
+        test('is true at the own page after $way', () {
+          open();
+          expect(settings.isOpen, isTrue);
+          expect(settings.stagedChild, isNull);
+          expect(root.activeRegions, [root, settings]);
+          expect(root.stagedChildPath, 'home');
+        });
+      }
+
+      test('is true while a child is open, and when going back from it', () {
+        settings.navigateTo('/language/german');
+        expect(settings.isOpen, isTrue);
+        settings.navigateTo('/');
+        expect(settings.isOpen, isTrue);
+        expect(settings.stagedChildPath, '');
+      });
+
+      test('is false after close()', () {
+        settings.navigateTo('.');
+        settings.close();
+        expect(settings.isOpen, isFalse);
+        expect(settings.isStaged, isFalse);
+        expect(root.activeRegions, [root]);
+      });
+
+      test('is false for a region that is no layer and has no route', () {
+        init(data: {'isLayer': false});
+        settings.navigateTo('.');
+        expect(settings.isOpen, isFalse);
+        expect(root.activeRegions, [root]);
+      });
+    });
+
+    test('goes on to a child when the region has no page', () {
+      init(data: {'isPage': false});
+      settings.navigateTo('.');
+      expect(settings.stagedChildPath, 'about');
+
+      init(data: {'isPage': false, 'defaultChild': 'language'});
+      settings.navigateTo('.');
+      expect(settings.stagedChildPath, 'language');
+    });
+
+    test('falls back to its page when the open child is removed', () {
+      settings.navigateTo('/language');
+      tree.childByPath('settings/language').parent = null;
+      expect(settings.isOpen, isTrue);
+      expect(settings.stagedChild, isNull);
+    });
+
+    test('is closed when it loses its page', () {
+      settings.navigateTo('.');
+      tree.childByPath('settings').data['isPage'] = false;
+      root.refresh();
+      expect(settings.isOpen, isFalse);
+    });
+
+    test('tells that it is opened and closed', () async {
+      var changes = 0;
+      final s = root.onChange.listen((_) => changes++);
+      final isStaged = <bool>[];
+      final s2 = settings.onIsStaged.listen(isStaged.add);
+
+      settings.navigateTo('.');
+      await pumpEventQueue();
+      expect(changes, greaterThan(0));
+
+      changes = 0;
+      settings.close();
+      await pumpEventQueue();
+      expect(changes, greaterThan(0));
+      expect(isStaged, [true, false]);
+      await s.cancel();
+      await s2.cancel();
+    });
+
+    group('navigateTo("_LAST_") on a closed region', () {
+      test('opens the page it was closed at', () {
+        settings.navigateTo('/language/english');
+        settings.close();
+        expect(settings.stagedChild, isNull);
+        settings.navigateTo('_LAST_');
+        expect(settings.stagedChildPath, 'language/english');
+      });
+
+      test('works from the root of the region, too', () {
+        settings.navigateTo('/language/english');
+        settings.close();
+        settings.navigateTo('/_LAST_');
+        expect(settings.stagedChildPath, 'language/english');
+      });
+
+      test('opens the own page when it was closed there', () {
+        init(data: {'defaultChild': 'about'});
+        settings.navigateTo('/language');
+        settings.navigateTo('.');
+        settings.close();
+        settings.navigateTo('_LAST_');
+        expect(settings.isOpen, isTrue);
+        expect(settings.stagedChildPath, '');
+      });
+
+      test('opens the default child or the own page the first time', () {
+        settings.navigateTo('_LAST_');
+        expect(settings.isOpen, isTrue);
+        expect(settings.stagedChildPath, '');
+
+        init(data: {'defaultChild': 'language'});
+        settings.navigateTo('_LAST_');
+        expect(settings.stagedChildPath, 'language');
+      });
+
+      test('works for a region without a page', () {
+        init(data: {'isPage': false});
+        settings.navigateTo('/language/english');
+        settings.close();
+        settings.navigateTo('_LAST_');
+        expect(settings.stagedChildPath, 'language/english');
+      });
+
+      test('works when a URI has closed the region, also repeatedly', () {
+        settings.navigateTo('/language/english');
+        root.navigateToUri(Uri.parse('/garden'));
+        root.navigateToUri(Uri.parse('/home'));
+        settings.close();
+        settings.navigateTo('_LAST_');
+        expect(settings.stagedChildPath, 'language/english');
+      });
+
+      test('finds a child that has got another key', () {
+        settings.navigateTo('/language/english');
+        settings.close();
+        tree.childByPath('settings/language').key = 'tongue';
+        settings.navigateTo('_LAST_');
+        expect(settings.stagedChildPath, 'tongue/english');
+      });
+
+      test('opens the default child or the page when the child is gone', () {
+        settings.navigateTo('/language');
+        settings.close();
+        tree.childByPath('settings/language').parent = null;
+        settings.navigateTo('_LAST_');
+        expect(settings.isOpen, isTrue);
+        expect(settings.stagedChildPath, '');
+
+        init(data: {'defaultChild': 'about'});
+        settings.navigateTo('/language');
+        settings.close();
+        tree.childByPath('settings/language').parent = null;
+        settings.navigateTo('_LAST_');
+        expect(settings.stagedChildPath, 'about');
+      });
+    });
+
+    test('keeps the last child in the tree only while it is closed', () {
+      Object? data() => settings.tree.data['route'];
+      settings.navigateTo('/language');
+      expect(data(), {'staged': true, 'active': 'language'});
+      settings.close();
+      expect(data(), {'last': 'language'});
+      settings.navigateTo('.');
+      expect(data(), {'staged': true});
+      settings.close();
+      expect(data(), {'last': '.'});
+    });
+
+    group('json', () {
+      /// Restores the current state in a new tree
+      void restart() {
+        final json = root.json;
+        root.dispose();
+        init();
+        root.json = json;
+      }
+
+      test('restores a region at its own page', () {
+        settings.navigateTo('.');
+        restart();
+        expect(settings.isOpen, isTrue);
+        expect(settings.stagedChildPath, '');
+        expect(settings.uriParams, isEmpty);
+      });
+
+      test('leads an open region back to its own page', () {
+        settings.navigateTo('.');
+        final json = root.json;
+        settings.navigateTo('/language');
+        root.json = json;
+        expect(settings.isOpen, isTrue);
+        expect(settings.stagedChildPath, '');
+      });
+
+      for (final path in ['language/english', '']) {
+        test('restores where a region was closed at "$path"', () {
+          settings.navigateTo('/$path');
+          settings.close();
+          restart();
+          expect(settings.isOpen, isFalse);
+          settings.navigateTo('_LAST_');
+          expect(settings.isOpen, isTrue);
+          expect(settings.stagedChildPath, path);
+          expect(settings.uriParams, isEmpty);
+        });
+      }
+
+      test('ignores a last child that does not exist anymore', () {
+        root.json = '{"settings":{"__lastChild":"gone"}}';
+        settings.navigateTo('_LAST_');
+        expect(settings.stagedChildPath, '');
+      });
+
+      test('does not touch an open region when it names a last child', () {
+        settings.navigateTo('/about');
+        root.json = '{"settings":{"__lastChild":"language"}}';
+        expect(settings.stagedChildPath, 'about');
+        expect(settings.tree.data['route'], {
+          'staged': true,
+          'active': 'about',
+        });
+      });
+
+      test('reads a state saved without the new keys', () {
+        root.json =
+            '{"__stagedChild":"garden","settings":'
+            '{"__stagedChild":"language","language":'
+            '{"__stagedChild":"german"}}}';
+        expect(root.stagedChildPath, 'garden');
+        expect(settings.stagedChildPath, 'language/german');
+      });
+    });
+  });
 }

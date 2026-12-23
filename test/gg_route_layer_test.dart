@@ -90,4 +90,25 @@ void main() {
       expect(node('/wizard/step-two').orderInRegion, [1, 1]);
     });
   });
+
+  group('GgRouteLayers of a region with a page of its own', () {
+    test('has one layer while the region is open', () {
+      final root = GgRouteTreeNode.fromTree(
+        treeWithOverlay(),
+        scheme: GgRouteScheme.example(),
+      )..navigateTo('/');
+      final settings = root.regions.single;
+      expect(settings.layers, isEmpty);
+
+      settings.navigateTo('.');
+      expect(settings.layers.map((e) => '$e'), ['/ -> /']);
+      expect(settings.layers.single.page, same(settings));
+
+      settings.navigateTo('/about');
+      expect(settings.layers.map((e) => '$e'), ['/ -> /about']);
+
+      settings.close();
+      expect(settings.layers, isEmpty);
+    });
+  });
 }

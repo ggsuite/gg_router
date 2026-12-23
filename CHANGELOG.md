@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- A region that is a layer can be open at a page of its own: when `isPage` is
+true for it, navigating to the region itself opens it. The URI names it with an
+empty value, like `/?settings=`
+- `_LAST_` opens a closed region where it was closed
+- `isOpen` tells whether a region is open
+- The saved state (`json`) keeps both, under the keys `__isOpen` and
+`__lastChild`
+
+### Changed
+
+- A region that is a layer and has a page of its own shows that page when its
+open child is removed from the tree. Before it was closed
+- Open regions at their own page and reopen them
+
+A region that is a layer can be open at a page of its own
+*LAST* opens a closed region where it was closed
+The saved state keeps both
+Co-Authored-By: Claude Opus 5.6 [noreply@anthropic.com](mailto:noreply@anthropic.com)
+
 ## 4.0.0 - 2026-12-23
 
 This is a major version: the route tree is kept in a `gg_tree`, and some
@@ -237,6 +260,7 @@ tree be managed outside the widget hierarchy.
 - They must get the name `*INDEX*.
 
 - Renamed several identifiers.
+
 
 ## 1.0.0-beta.4 - 2021-03-13
 
