@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 4.0.0 - 2026-12-23
 
 This is a major version: the route tree is kept in a `gg_tree`, and some
 things behave differently than in version 3, see "Changed".
@@ -237,7 +237,6 @@ tree be managed outside the widget hierarchy.
 - They must get the name `*INDEX*.
 
 - Renamed several identifiers.
-
 
 ## 1.0.0-beta.4 - 2021-03-13
 
