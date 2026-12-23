@@ -491,6 +491,9 @@ GgRouteOutlet(
   own. They are told which page comes, which one goes and in which direction.
   `GgRouteOutlet.slideToSide`, `slideFromBottom` and `slideFromTop` are ready
   to use.
+- What lies below a layer is out of use: it takes no touches, has no focus
+  and is not read out. `coversBelow` returns false for the pages of a layer
+  that leave it in use, e.g. a panel that covers a part of the screen only.
 - `onMovingChange` is called with `true` when transitions start and with
   `false` when all of them have come to rest. It is not called while widgets
   are built. What comes up then is told when the frame is done.

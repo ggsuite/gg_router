@@ -32,7 +32,7 @@
 
     // "<repo-b>": "why / API"
     "usedBy": {
-      "app_shell_prototype": "navigation on a given tree: regions, layers, GgRouteOutlet",
+      "gg_shell": "navigation on a given tree: regions, layers, GgRouteOutlet, coversBelow",
     },
   },
 }

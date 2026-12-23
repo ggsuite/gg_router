@@ -110,6 +110,10 @@ class GgRouteOutlet extends StatefulWidget {
   /// - [builder] Builds the page for a node
   /// - [pageTransition] Moves a page that replaces another one
   /// - [layerTransition] Moves a layer that is opened or closed
+  /// - [coversBelow] Is what lies below a layer taken out of use while the
+  ///   layer shows this page? By default it always is: it takes no touches,
+  ///   has no focus and is not read out. A page that covers nothing should
+  ///   be transparent where it lets touches through.
   /// - [duration] and [curve] The timing of all transitions
   /// - [onMovingChange] Is called with true when transitions start and with
   ///   false when all of them have come to rest. It is not called while
@@ -122,6 +126,7 @@ class GgRouteOutlet extends StatefulWidget {
     required this.builder,
     this.pageTransition = slideToSide,
     this.layerTransition = slideFromBottom,
+    this.coversBelow = _coversAlways,
     this.duration = const Duration(milliseconds: 340),
     this.curve = const Cubic(0.32, 0.72, 0, 1),
     this.onMovingChange,
@@ -138,6 +143,9 @@ class GgRouteOutlet extends StatefulWidget {
 
   /// Moves a layer that is opened or closed
   final GgRouteTransitionBuilder layerTransition;
+
+  /// Is what lies below a layer out of use while the layer shows [page]?
+  final bool Function(GgRouteTreeNode page) coversBelow;
 
   /// The duration of all transitions
   final Duration duration;
@@ -180,6 +188,9 @@ class GgRouteOutlet extends StatefulWidget {
     Widget child,
   ) =>
       _slide(transition, child, () => Offset(0, transition.entering.value - 1));
+
+  // ...........................................................................
+  static bool _coversAlways(GgRouteTreeNode page) => true;
 
   // ...........................................................................
   static Widget _slide(
@@ -510,7 +521,7 @@ class _GgRouteOutletState extends State<GgRouteOutlet>
   Widget _buildLayer(BuildContext context, _Layer layer) {
     final isCovered = _layers
         .skip(_layers.indexOf(layer) + 1)
-        .any((e) => !e.isClosing);
+        .any((e) => !e.isClosing && widget.coversBelow(e.page.node));
 
     return _Passive(
       key: ValueKey(layer),
