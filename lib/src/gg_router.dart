@@ -337,6 +337,13 @@ class GgRouterState extends State<GgRouter> with TickerProviderStateMixin {
 
   // ...........................................................................
   @override
+  void didUpdateWidget(GgRouter oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _rootChild?.value = widget._rootChild!;
+  }
+
+  // ...........................................................................
+  @override
   Widget build(BuildContext context) {
     _updateTree();
 
@@ -397,8 +404,7 @@ class GgRouterState extends State<GgRouter> with TickerProviderStateMixin {
     // Update the child indexes
     int i = 0;
     for (var key in widget.children.keys) {
-      final child = _parentNode.findOrCreateChild(key);
-      child.widgetIndex = i;
+      _childNode(key)?.widgetIndex = i;
       i++;
     }
 
@@ -434,14 +440,14 @@ class GgRouterState extends State<GgRouter> with TickerProviderStateMixin {
     // ...................................................
     // If no visible child is defined, take the index route
     newVisibleNode ??= widget.children.containsKey('_INDEX_')
-        ? _parentNode.findOrCreateChild('_INDEX_')
+        ? _childNode('_INDEX_')
         : null;
 
     // ...................................................
     // If no index child is defined, take the default route
     if (newVisibleNode == null && widget.defaultRoute != null) {
       newVisibleNode = widget.children.containsKey(widget.defaultRoute)
-          ? _parentNode.findOrCreateChild(widget.defaultRoute!)
+          ? _childNode(widget.defaultRoute!)
           : null;
       newVisibleNode?.navigateTo('.');
     }
@@ -496,12 +502,25 @@ class GgRouterState extends State<GgRouter> with TickerProviderStateMixin {
   // ...........................................................................
   void _initRootRouterCore() {
     if (widget._isRoot) {
+      final child = ValueNotifier(widget._rootChild!);
+      _dispose.add(child.dispose);
+      _rootChild = child;
+
+      // The core must stay the same, since [GgRouter.of] hands it out. So
+      // only what it contains is exchanged when the root gets a new child.
       rootRouterCore = GgRouterCore(
-        child: widget._rootChild!,
         node: widget._rootNode!,
+        child: ValueListenableBuilder(
+          valueListenable: child,
+          builder: (_, child, _) => child,
+        ),
       );
     }
   }
+
+  // ...........................................................................
+  /// The child of a root router
+  ValueNotifier<Widget>? _rootChild;
 
   // ...........................................................................
   Widget _buildRoot(BuildContext context) {
@@ -669,17 +688,22 @@ class GgRouterState extends State<GgRouter> with TickerProviderStateMixin {
       return;
     }
     final parentNode = _parentNode;
-    _createChildNodes(parentNode);
+    _createChildNodes();
     _setupDefaultChild(parentNode);
-    _setupSemanticLabels(parentNode);
+    _setupSemanticLabels();
   }
 
   // ...........................................................................
-  void _createChildNodes(GgRouteTreeNode parentNode) {
-    for (var routeName in widget.children.keys) {
-      parentNode.findOrCreateChild(routeName);
-    }
+  void _createChildNodes() {
+    widget.children.keys.forEach(_childNode);
   }
+
+  // ...........................................................................
+  /// Returns the node for a route of this router. In a given tree no nodes
+  /// are created, thus null is returned when the tree has no such route.
+  GgRouteTreeNode? _childNode(String name) => _parentNode.hasGivenTree
+      ? _parentNode.child(name)
+      : _parentNode.findOrCreateChild(name);
 
   // ...........................................................................
   void _setupDefaultChild(GgRouteTreeNode parentNode) {
@@ -695,9 +719,9 @@ class GgRouterState extends State<GgRouter> with TickerProviderStateMixin {
   }
 
   // ...........................................................................
-  void _setupSemanticLabels(GgRouteTreeNode parentNode) {
+  void _setupSemanticLabels() {
     widget.semanticLabels.forEach((key, value) {
-      parentNode.findOrCreateChild(key).semanticLabel = value;
+      _childNode(key)?.semanticLabel = value;
     });
   }
 

@@ -7,8 +7,15 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:gg_json/gg_json.dart';
 import 'package:gg_once_per_cycle/gg_once_per_cycle.dart';
+import 'package:gg_tree/gg_tree.dart';
 import 'package:gg_value/gg_value.dart';
+
+import 'gg_route_scheme.dart';
+
+part 'gg_route_params_store.dart';
+part 'gg_route_tree.dart';
 
 // #############################################################################
 /// An error that is reported when a URI cannot be assigned to a route path
@@ -32,166 +39,94 @@ class GgRouteTreeNodeError extends Error {
 }
 
 // #############################################################################
-/// Internal management of route parameters
-class _Params {
-  _Params() {
-    _initParams();
-    _initOnChange();
-    _initOnChangeTrigger();
-  }
-
-  // ...........................................................................
-  GgValue<T> findOrCreateParam<T>({
-    required GgRouteTreeNode parent,
-    required T seed,
-    required uriParam,
-    required String name,
-    bool spam = false,
-    T Function(String)? parse,
-    String Function(T)? stringify,
-  }) {
-    // Find existing parameter
-    var result = _params[name];
-
-    // If param does not already exist, create it.
-    if (result == null) {
-      result = GgValue<T>(
-        seed: seed,
-        name: name,
-        spam: spam,
-        stringify: stringify,
-        parse: parse,
-      );
-
-      if (uriParam != null) {
-        try {
-          if (uriParam is String) {
-            result.stringValue = uriParam;
-          } else {
-            result.value = uriParam;
-          }
-        } catch (e) {
-          print('Was not able to write uriParam $uriParam to param $name');
-        }
-      }
-
-      _listenToChanges(result.stream);
-      _onChangeTrigger.trigger();
-
-      _params[name] = result;
-    } else {
-      _checkType<T>(result);
-    }
-
-    // Return existing or created parameter
-    return result as GgValue<T>;
-  }
-
-  // ...........................................................................
-  /// Returns true, once dispose was called
-  void dispose() {
-    for (var element in _dispose.reversed) {
-      element();
-    }
-    _dispose.clear();
-  }
-
-  // ...........................................................................
-  /// Returns own param
-  GgValue<T>? param<T>(String name) {
-    final result = _params[name];
-    if (result != null) {
-      _checkType<T>(result);
-    }
-
-    return _params[name] as GgValue<T>?;
-  }
-
-  // ...........................................................................
-  /// Returns true when a param with [name] is available.
-  bool hasParam(String name) => _params.keys.contains(name);
-
-  // ...........................................................................
-  /// A stream that informs if any of the parameter changes
-  Stream<void> get onChange => _onChange.stream;
-
-  // ...........................................................................
-  final List<Function()> _dispose = [];
-  void _initParams() {
-    _dispose.add(() {
-      for (var element in _params.values) {
-        element.dispose();
-      }
-      _params.clear();
-    });
-  }
-
-  // ...........................................................................
-  void _checkType<T>(GgValue param) {
-    if (param is! GgValue<T>) {
-      throw ArgumentError(
-        'Error while retrieving param with name "${param.name}". '
-        'The existing param has type "${param.value.runtimeType.toString()}" and not "${T.toString()}".',
-      );
-    }
-  }
-
-  // ...........................................................................
-  final _params = <String, GgValue>{};
-
-  // ...........................................................................
-  final _onChange = StreamController<void>.broadcast();
-  void _initOnChange() {
-    _dispose.add(() => _onChange.close());
-  }
-
-  // ...........................................................................
-  void _listenToChanges(Stream stream) {
-    final s = stream.listen((_) => _onChangeTrigger.trigger());
-    _dispose.add(s.cancel);
-  }
-
-  // ...........................................................................
-  late GgOncePerCycle _onChangeTrigger;
-  void _initOnChangeTrigger() {
-    _onChangeTrigger = GgOncePerCycle(
-      task: () {
-        if (!_onChange.isClosed && _onChange.hasListener) {
-          _onChange.add(null);
-        }
-      },
-    );
-    _dispose.add(_onChangeTrigger.dispose);
-  }
-}
-
-// #############################################################################
 /// GgRouteTreeNode represents a node in a route tree.
+///
+/// It is a view on a node of a [Tree]. The structure of the routes and the
+/// position of the user are data of that tree: every node keeps its staged
+/// child, its parameters and its semantic label under the key [dataKey].
+/// Outside the tree remain things that are no data: streams, error handlers,
+/// and marks that only live while a transition runs.
 class GgRouteTreeNode {
   // ########################
   // Constructor & Destructor
   // ########################
 
-  /// The node's constructor.
-  GgRouteTreeNode({required this.name, this.parent}) {
-    _checkConsistency();
-    _initOnChange();
-    _initParent();
-    _initParams();
-    _initPath();
-    _initChildren();
-    _initIsStaged();
-    _initStagedChild();
-    _initOwnOrChildParamChange();
-    _initSubscriptions();
-  }
+  /// The node's constructor. Adds a node to a tree growing with its routes.
+  GgRouteTreeNode({required String name, GgRouteTreeNode? parent})
+    : this._(
+        tree: _createTree(name, parent),
+        shared: parent?._shared ?? _RouteTree(),
+        parent: parent,
+      );
 
   /// Create a root node
-  factory GgRouteTreeNode.newRoot() => GgRouteTreeNode(name: '_ROOT_');
+  factory GgRouteTreeNode.newRoot() => GgRouteTreeNode(name: rootName);
+
+  // ...........................................................................
+  /// Create the root node for a given tree.
+  ///
+  /// All routes are known from the beginning: a path that is not part of the
+  /// tree is an error, no node is ever created.
+  ///
+  /// The tree may change while it is navigated on. A node that is removed
+  /// loses its route nodes, and the position is led back to a page. A node
+  /// that is removed and added again at another place keeps its data, but
+  /// gets new route nodes: the ones handed out before are disposed.
+  ///
+  /// Only changes of the route data are noticed, see [dataKey]. Call
+  /// [refresh] when other data the [scheme] reads have changed.
+  /// - [tree] The tree to navigate on. The position is written into it.
+  /// - [scheme] Tells which nodes are routes and regions.
+  factory GgRouteTreeNode.fromTree(
+    Tree<Json> tree, {
+    GgRouteScheme scheme = const GgRouteScheme(),
+  }) => GgRouteTreeNode._(tree: tree, shared: _RouteTree(scheme));
+
+  // ...........................................................................
+  GgRouteTreeNode._({
+    required this.tree,
+    required this._shared,
+    this.parent,
+    this.owner,
+  }) {
+    _shared.add(this);
+    _initOnChange();
+    _initParams();
+    _initStreams();
+    _initOwnOrChildParamChange();
+    _schemeAnswers = _askScheme();
+  }
+
+  // ...........................................................................
+  /// The name of every root node
+  static const rootName = '_ROOT_';
+
+  /// The key the router keeps its data under within the data of a tree node.
+  /// Nobody else must write it.
+  static const dataKey = 'route';
 
   // ...........................................................................
   /// Call this function when the node is about to be disposed.
+  ///
+  /// The nodes of a given tree remain as they are, together with the position.
   void dispose() {
+    if (_isDisposed) {
+      return;
+    }
+
+    for (final node in _shared.knownNodesBelow(this)) {
+      node.dispose();
+    }
+
+    _isDisposed = true;
+
+    if (!hasGivenTree) {
+      _setIsStaged(false);
+      tree.parent = null;
+    }
+
+    _shared.remove(this);
+
     for (var d in _dispose.reversed) {
       d();
     }
@@ -200,7 +135,7 @@ class GgRouteTreeNode {
 
   // ...........................................................................
   /// Returns true, once dispose was called
-  bool get isDisposed => _dispose.isEmpty;
+  bool get isDisposed => _isDisposed;
 
   // ...........................................................................
   /// A string representation of the node outputting the path of the node.
@@ -214,8 +149,17 @@ class GgRouteTreeNode {
   // ############################
 
   // ...........................................................................
+  /// The node of the tree this node is a view on
+  final Tree<Json> tree;
+
+  // ...........................................................................
+  /// Returns true if the routes come from a given tree, see
+  /// [GgRouteTreeNode.fromTree]. Otherwise the tree grows with the routes.
+  bool get hasGivenTree => _shared.scheme != null;
+
+  // ...........................................................................
   /// The name of the node. The name will appear as path segment in the URI.
-  final String name;
+  String get name => isRoot ? rootName : _shared.nameOf(tree);
 
   /// ..........................................................................
   /// Returns true if name only contains letters, numbers, minus and underscore
@@ -247,6 +191,69 @@ class GgRouteTreeNode {
   int? widgetIndex;
 
   // ############################
+  // Regions, pages and layers
+  // ############################
+
+  // ...........................................................................
+  /// The node a region hangs on. Null for all other nodes.
+  ///
+  /// The root node of a region has no [parent], because its routes have a
+  /// path of their own.
+  final GgRouteTreeNode? owner;
+
+  // ...........................................................................
+  /// Returns true if this is the root node of a region
+  bool get isRegion => owner != null;
+
+  // ...........................................................................
+  /// The name of the region, i.e. of its query parameter in the URI.
+  ///
+  /// The regions that are active at the same time and the parameters of
+  /// their staged nodes need different names. When a name is used twice, the
+  /// error `GRC008512` is reported and only the first one is part of the
+  /// URI: regions come before parameters, outer ones before inner ones.
+  String get regionName => isRegion ? _shared.nameOf(tree) : rootName;
+
+  // ...........................................................................
+  /// The root nodes of the regions hanging on this node
+  Iterable<GgRouteTreeNode> get regions => [
+    for (final child in tree.children)
+      if (_shared.roleOf(child) == GgRouteRole.region) _shared.nodeOf(child),
+  ];
+
+  // ...........................................................................
+  /// This root node and the root nodes of all regions having a staged route
+  /// and hanging on a staged node, from the outside to the inside.
+  List<GgRouteTreeNode> get activeRegions => [
+    this,
+    for (final node in [this, ...stagedDescendants])
+      for (final region in node.regions)
+        if (region.stagedChild != null) ...region.activeRegions,
+  ];
+
+  // ...........................................................................
+  /// Returns true if the node has a page of its own
+  bool get isPage => _shared.scheme?.isPage(tree) ?? true;
+
+  // ...........................................................................
+  /// Returns true if the node lies over the page it was opened from
+  bool get isLayer => _shared.scheme?.isLayer(tree) ?? false;
+
+  // ...........................................................................
+  /// Returns true if moving within the region of this node adds an entry to
+  /// the history of the browser
+  bool get addsHistoryEntry =>
+      _shared.scheme?.addsHistoryEntry(root.tree) ?? true;
+
+  // ...........................................................................
+  /// Closes a region: none of its routes is staged anymore.
+  void close() {
+    stagedChild?.needsFade = true;
+    stagedChild?._setIsStaged(false);
+    _setIsStaged(false);
+  }
+
+  // ############################
   // onChange
   // ############################
 
@@ -259,7 +266,9 @@ class GgRouteTreeNode {
 
   // ...........................................................................
   /// Returns true if this node is staged.
-  bool get isStaged => _isStaged.value;
+  bool get isStaged => parent == null
+      ? _RouteTree.read<bool>(tree, 'staged') == true
+      : identical(_shared.stagedChildOf(parent!.tree), tree);
 
   /// ...........................................................................
   /// Sets back staging for the node and it's children
@@ -278,10 +287,16 @@ class GgRouteTreeNode {
 
   // ...........................................................................
   /// Returns the node's children.
-  Iterable<GgRouteTreeNode> get children => _children.values;
+  Iterable<GgRouteTreeNode> get children => [
+    for (final child in tree.children)
+      if (_shared.roleOf(child) == GgRouteRole.route) _shared.nodeOf(child),
+  ];
 
   // ...........................................................................
   /// Returns a child node with [name]. If none exists, one is created.
+  ///
+  /// In a given tree nothing is created. There, a [GgRouteTreeNodeError] is
+  /// thrown when the child does not exist.
   GgRouteTreeNode findOrCreateChild(String name) {
     if (isIndexChild) {
       throw ArgumentError(
@@ -289,10 +304,9 @@ class GgRouteTreeNode {
       );
     }
 
-    var child = _children[name];
+    var child = this.child(name);
     if (child == null) {
       child = GgRouteTreeNode(name: name, parent: this);
-      _children[name] = child;
       _reportChange();
     }
     return child;
@@ -300,7 +314,10 @@ class GgRouteTreeNode {
 
   // ...........................................................................
   /// Returns a child node with [name]. If none exists, null is returned
-  GgRouteTreeNode? child(String name) => _children[name];
+  GgRouteTreeNode? child(String name) {
+    final child = _shared.childByName(tree, name, GgRouteRole.route);
+    return child == null ? null : _shared.nodeOf(child);
+  }
 
   // ...........................................................................
   /// The default child is chosen, when you want to navigate to _LAST_ and
@@ -309,26 +326,40 @@ class GgRouteTreeNode {
 
   // ...........................................................................
   /// Returns the default child if some exists
-  GgRouteTreeNode? get defaultChild =>
-      (defaultChildName != null) ? child(defaultChildName!) : null;
+  GgRouteTreeNode? get defaultChild {
+    if (defaultChildName != null) {
+      return child(defaultChildName!);
+    }
 
-  // ...........................................................................
-  /// Returns true if the node has a child with [name].
-  bool hasChild({required String name}) {
-    return _children.containsKey(name);
+    final defaultChild = _shared.scheme?.defaultChildOf(tree);
+    final isRoute =
+        defaultChild != null && _shared.isOwn(defaultChild, GgRouteRole.route);
+    return isRoute ? _shared.nodeOf(defaultChild) : null;
   }
 
   // ...........................................................................
-  /// Removes the [child].
+  /// Returns true if the node has a child with [name].
+  bool hasChild({required String name}) => child(name) != null;
+
+  // ...........................................................................
+  /// Removes the [child]. The nodes of a given tree are not removed. There,
+  /// the child is unstaged only.
   void removeChild(GgRouteTreeNode child) {
-    if (identical(_children[child.name], child)) {
-      _unlistenNode(child);
-      child.dispose();
-      _reportChange();
-    } else {
+    final isChild =
+        identical(child.parent, this) &&
+        identical(child.tree.parent, tree) &&
+        !child.isDisposed;
+    if (!isChild) {
       throw ArgumentError(
         'The child to be remove is not a child of this node.',
       );
+    }
+
+    if (hasGivenTree) {
+      child._setIsStaged(false);
+    } else {
+      child.dispose();
+      _reportChange();
     }
   }
 
@@ -389,7 +420,12 @@ class GgRouteTreeNode {
 
   // ...........................................................................
   /// Returns the staged child or null if no child is staged.
-  GgRouteTreeNode? get stagedChild => _stagedChild.value;
+  GgRouteTreeNode? get stagedChild {
+    final child = _shared.stagedChildOf(tree);
+    return child == null || _shared.roleOf(child) != GgRouteRole.route
+        ? null
+        : _shared.nodeOf(child);
+  }
 
   // ...........................................................................
   /// Informs if the staged child did change.
@@ -402,7 +438,7 @@ class GgRouteTreeNode {
   // ...........................................................................
   /// Returns a list containing all staged descendants.
   List<GgRouteTreeNode> get stagedDescendants {
-    GgRouteTreeNode? stagedChild = _stagedChild.value;
+    GgRouteTreeNode? stagedChild = this.stagedChild;
 
     final List<GgRouteTreeNode> result = [];
     while (stagedChild != null) {
@@ -477,6 +513,9 @@ class GgRouteTreeNode {
   // ...........................................................................
   /// Finds or route param with [name].
   /// If no param exists, one is created and initialized with [seed].
+  ///
+  /// In a given tree the name must not be used by an active region or by a
+  /// parameter of another active region, see [regionName].
   /// - [stringify] is used to convert the value of the parameter to string.
   /// - [parse] is used parse a string into the value
   GgValue<T> findOrCreateParam<T>({
@@ -487,7 +526,9 @@ class GgRouteTreeNode {
   }) {
     final es = uriParamForName(name);
 
-    if (hasChild(name: name)) {
+    final isRegionName =
+        _shared.childByName(tree, name, GgRouteRole.region) != null;
+    if (isRegionName || hasChild(name: name)) {
       throw GgRouteTreeNodeError(
         id: 'GRC008478',
         message:
@@ -500,14 +541,18 @@ class GgRouteTreeNode {
       _removeUriParamForParam(name);
     }
 
+    final isNew = !hasParam(name);
     var result = _params.findOrCreateParam<T>(
-      parent: this,
       seed: seed,
       uriParam: es,
       name: name,
       parse: parse,
       stringify: stringify,
     );
+
+    if (isNew) {
+      _shared.reportNameClashes();
+    }
 
     return result;
   }
@@ -535,7 +580,7 @@ class GgRouteTreeNode {
     Map<String, GgValue> result = {};
     GgRouteTreeNode? node = this;
     while (node != null) {
-      result.addAll(node._params._params);
+      result.addAll(node._params.values);
       node = node.stagedChild;
     }
 
@@ -560,15 +605,16 @@ class GgRouteTreeNode {
 
   // ...........................................................................
   /// Returns the path of this node as a list of segments.
-  late List<String> pathSegments;
+  List<String> get pathSegments =>
+      parent == null ? [] : [...parent!.pathSegments, name];
 
   // ...........................................................................
   /// Returns the path of this node as a string.
-  late String path;
+  String get path => '/${pathSegments.join('/')}';
 
   // ...........................................................................
   /// Returns the hash of the own path.
-  late int pathHashCode;
+  int get pathHashCode => path.hashCode;
 
   // ######################
   // Navigation
@@ -584,62 +630,20 @@ class GgRouteTreeNode {
   /// - `..` addresses parent node
   /// - `.` addresses node itself
   set stagedChildPathSegments(List<String> path) {
-    var node = descendants(path: path);
-    if (node.hasChild(name: '_INDEX_')) {
-      node = node.child('_INDEX_')!;
+    final GgRouteTreeNode node;
+    try {
+      node = descendants(path: path);
+    } on GgRouteTreeNodeError catch (error) {
+      // A growing tree throws, as it always did
+      if (!hasGivenTree) {
+        rethrow;
+      }
+      setError(error);
+      return;
     }
 
-    final newStagedNodes = node.ancestors.reversed;
-    final oldStagedNodes = root.stagedDescendantsInklSelf;
-
-    bool isFaded = false;
-    bool isUnstaged = false;
-
-    // Compare old and new staged nodes
-    int index = 0;
-    while (true) {
-      final newStagedNode = newStagedNodes.length > index
-          ? newStagedNodes.elementAt(index)
-          : null;
-
-      final oldStagedNode = oldStagedNodes.length > index
-          ? oldStagedNodes.elementAt(index)
-          : null;
-
-      index++;
-
-      // Break, if no more nodes to be staged or unstaged are available
-      if (newStagedNode == null && oldStagedNode == null) {
-        break;
-      }
-
-      // If the new node was staged before, nothing needs to be done
-      bool stagedChildHasChanged = newStagedNode != oldStagedNode;
-      if (!stagedChildHasChanged) {
-        continue;
-      }
-
-      // Only the first staged or unstaged children in the tree are
-      // faded.
-      if (!isFaded) {
-        newStagedNode?.needsFade = true;
-        oldStagedNode?.needsFade = true;
-      }
-      isFaded = true;
-
-      // All new nodes are staged
-      newStagedNode?._setIsStaged(true);
-
-      // But only the first unstaged node is unstaged.
-      // Thus staging the old node again will restore the children
-      if (!isUnstaged) {
-        oldStagedNode?._setIsStaged(false);
-      }
-      isUnstaged = true;
-    }
-
-    // Reset staging for the node's children
-    node.stagedChild?.resetStaging(recursive: false);
+    node._stage();
+    _shared.completePosition();
   }
 
   // ...........................................................................
@@ -660,6 +664,32 @@ class GgRouteTreeNode {
   /// - [path] can address root, e.g. `/`
   void navigateTo(String path) => _navigateTo(path);
 
+  // ...........................................................................
+  /// Navigates to the route of any node of the tree.
+  ///
+  /// All regions the node lies in are moved, the others remain where they
+  /// are. For a node that is no route the next route above is taken. That
+  /// also holds for everything below such a node.
+  void navigateToTree(Tree<Json> target) {
+    _shared.nodeOf(_shared.routeAbove(target))._show();
+    _shared.completePosition();
+  }
+
+  // ...........................................................................
+  /// Brings the routes in line with a given tree after data the
+  /// [GgRouteScheme] reads have changed.
+  ///
+  /// The router notices changes of its own data only, see [dataKey]. Call
+  /// this method when you have changed what the scheme answers from, e.g.
+  /// the role or the name of a node. Then
+  ///
+  /// - nodes that are no route or region anymore lose their route node,
+  /// - every active path is led back to a page,
+  /// - [onChange] and the other streams fire where something has changed.
+  ///
+  /// It does nothing in a tree that grows with its routes.
+  void refresh() => _shared.refresh();
+
   // ######################
   // Uri parameters
   // ######################
@@ -676,7 +706,7 @@ class GgRouteTreeNode {
     dynamic seed;
     while (node != null && seed == null) {
       seed = node.uriParams[name];
-      node = node.parent;
+      node = node._above;
     }
 
     return seed;
@@ -692,8 +722,8 @@ class GgRouteTreeNode {
     final err = error.node == null ? error.withNode(this) : error;
     _errorHandler?.call(err);
     if (_errorHandler == null) {
-      if (parent != null) {
-        parent?.setError(err);
+      if (_above != null) {
+        _above?.setError(err);
       } else {
         throw Exception(
           '$err \n'
@@ -753,13 +783,17 @@ class GgRouteTreeNode {
       );
     }
 
-    _parseJson(object, parseAllParamsDirectly);
+    try {
+      _parseJson(object, parseAllParamsDirectly);
+    } finally {
+      _shared.completeRestoredPosition();
+    }
   }
 
   // ...........................................................................
   /// Converts the route tree into a JSON string
   String get json {
-    final json = _generateJson();
+    final json = _generateJson(hasGivenTree ? _shared.nodesWithState : null);
     return jsonEncode(json);
   }
 
@@ -769,9 +803,7 @@ class GgRouteTreeNode {
 
   // ...........................................................................
   /// Assigns a semantic label to the node
-  set semanticLabel(String label) {
-    _semanticLabel = label;
-  }
+  set semanticLabel(String label) => _writeRouteData('label', label);
 
   // ...........................................................................
   /// Returns the semantic label of the node or the node when none has
@@ -797,6 +829,13 @@ class GgRouteTreeNode {
   // ######################
 
   final List<Function()> _dispose = [];
+  bool _isDisposed = false;
+
+  /// What all nodes of the tree share
+  final _RouteTree _shared;
+
+  /// The next node towards the root of the whole tree
+  GgRouteTreeNode? get _above => parent ?? owner;
 
   static final _nameRegEx = RegExp(
     r'^[\w\d_-]+$',
@@ -805,16 +844,31 @@ class GgRouteTreeNode {
   );
 
   // ########
-  // Checks
-  void _checkConsistency() {
-    if (isRoot && name != '_ROOT_') {
+  // Create
+  static Tree<Json> _createTree(String name, GgRouteTreeNode? parent) {
+    _checkConsistency(name, parent);
+
+    // A node created with the name of an existing one takes its place
+    parent?.tree.childByKey(name)?.parent = null;
+
+    return Tree<Json>(
+      key: name,
+      parent: parent?.tree,
+      data: {},
+      isValidJsonKey: isValidName,
+    );
+  }
+
+  // ...........................................................................
+  static void _checkConsistency(String name, GgRouteTreeNode? parent) {
+    if (parent == null && name != rootName) {
       throw GgRouteTreeNodeError(
         id: 'GRC008501',
         message: 'Root nodes must have name "_ROOT_".',
       );
     }
 
-    if (name == '_ROOT_' && parent != null) {
+    if (name == rootName && parent != null) {
       throw GgRouteTreeNodeError(
         id: 'GRC008503',
         message: 'Nodes with name "_ROOT_" are root nodes and must not have a parent.',
@@ -828,51 +882,66 @@ class GgRouteTreeNode {
             'The name "$name" is not a valid node name. Node names must only contain letters, numbers, underscore or minus.',
       );
     }
+
+    if (parent?.hasGivenTree ?? false) {
+      throw GgRouteTreeNodeError(
+        id: 'GRC008510',
+        message: 'Route "${parent!.path}" has no child named "$name".',
+        node: parent,
+      );
+    }
   }
 
-  // ########
-  // parent
-  void _initParent() {
-    parent?._children[name] = this;
-    parent?._listenToNode(this);
+  // ############
+  // Data in tree
+
+  // ...........................................................................
+  /// Writes a value into the route data of the tree. Null removes it.
+  void _writeRouteData(String key, Object? value) =>
+      _RouteTree.write(tree, key, value);
+
+  // ...........................................................................
+  /// Hands changes of the route data over to streams and parameters
+  void _onRouteDataChange() {
+    _updateStreams();
+    _params.read();
   }
 
   // ...........................................................................
-  void _initPath() {
-    pathSegments = parent == null
-        ? []
-        : [...parent!.pathSegments, if (name.isNotEmpty) name];
-    path = '/${pathSegments.join('/')}';
-    pathHashCode = path.hashCode;
-  }
-
-  // ########
-  // children
-
-  // ...........................................................................
-  /// Returns a list with the node's children.
-  final _children = <String, GgRouteTreeNode>{};
-  void _initChildren() {
-    _dispose.add(() {
-      for (var child in List.from(_children.values)) {
-        child.dispose();
-      }
-      parent?._removeChild(this);
-    });
+  /// Feeds the streams with what the tree says now
+  void _updateStreams() {
+    _stagedChild.value = stagedChild;
+    for (final node in [this, ..._shared.knownNodesBelow(this)]) {
+      node._isStaged.value = node.isStaged;
+    }
   }
 
   // ...........................................................................
-  void _removeChild(GgRouteTreeNode child) {
-    _children.remove(child.name);
+  /// What the scheme said about this node when it was asked the last time
+  late (String, bool, bool) _schemeAnswers;
+
+  (String, bool, bool) _askScheme() =>
+      (isRegion ? regionName : name, isPage, isLayer);
+
+  // ...........................................................................
+  /// Tells the listeners when the scheme says something else than before
+  void _followScheme() {
+    final answers = _askScheme();
+    if (answers != _schemeAnswers) {
+      _schemeAnswers = answers;
+      _reportChange();
+    }
+    _updateStreams();
   }
 
   // ########
   // params
 
   // ...........................................................................
-  final _params = _Params();
+  late final _Params _params;
   void _initParams() {
-    _dispose.add(() => _params.dispose());
+    _params = _Params(this);
+    _dispose.add(_params.dispose);
 
     // Inform about parameter changes
     final s = _params.onChange.listen((event) {
@@ -897,33 +966,14 @@ class GgRouteTreeNode {
       },
     );
 
-    final s = onOwnParamChange.listen(
-      (_) => _triggerOwnOrChildParamChange.trigger(),
-    );
-    _dispose.add(() => s.cancel);
+    final s = onOwnParamChange.listen((_) => _reportParamChange());
+    _dispose.add(s.cancel);
   }
 
   // ...........................................................................
-  final Map<GgRouteTreeNode, StreamSubscription> _subscriptions = {};
-  void _initSubscriptions() {
-    _dispose.add(() {
-      for (var element in _subscriptions.values) {
-        element.cancel();
-      }
-    });
-  }
-
-  // ...........................................................................
-  void _listenToNode(GgRouteTreeNode node) {
-    _subscriptions[node] = node.onOwnOrChildParamChange.listen(
-      (event) => _triggerOwnOrChildParamChange.trigger(),
-    );
-  }
-
-  // ...........................................................................
-  void _unlistenNode(GgRouteTreeNode node) {
-    _subscriptions[node]!.cancel();
-    _subscriptions.remove(node);
+  void _reportParamChange() {
+    _triggerOwnOrChildParamChange.trigger();
+    _above?._reportParamChange();
   }
 
   // # URI Params
@@ -938,7 +988,7 @@ class GgRouteTreeNode {
         node.uriParams.remove(name);
       }
       seed = node.uriParams[name];
-      node = node.parent;
+      node = node._above;
     }
 
     return seed;
@@ -958,7 +1008,7 @@ class GgRouteTreeNode {
       task: () {
         if (_onChange.hasListener) {
           _onChange.add(null);
-          parent?._reportChange();
+          _above?._reportChange();
         }
       },
     );
@@ -968,55 +1018,112 @@ class GgRouteTreeNode {
   // ...........................................................................
   void _reportChange() {
     _onChangeTrigger.trigger();
-    parent?._reportChange();
+    _above?._reportChange();
   }
 
   // ########
-  // isStaged
+  // Staging
 
   // ...........................................................................
-  final _isStaged = GgValue(seed: false);
+  /// Feeds the stream returned by [onIsStaged]
+  late final GgValue<bool> _isStaged;
+
+  /// Feeds the stream returned by [stagedChildDidChange]
+  late final GgValue<GgRouteTreeNode?> _stagedChild;
 
   // ...........................................................................
-  void _initIsStaged() {
-    _dispose.add(() {
-      if (isStaged) {
-        _setIsStaged(false);
-      }
-    });
-    _dispose.add(() => _isStaged.dispose());
+  void _initStreams() {
+    _isStaged = GgValue(seed: isStaged);
+    _stagedChild = GgValue(seed: stagedChild);
+    _dispose.add(_isStaged.dispose);
+    _dispose.add(_stagedChild.dispose);
+
+    final s = _stagedChild.stream.listen((_) => _reportChange());
+    _dispose.add(s.cancel);
   }
 
   // ...........................................................................
   void _setIsStaged(bool b) {
-    _isStaged.value = b;
-
-    if (b && parent?._stagedChild.value != this) {
-      parent?._stagedChild.value = this;
-    } else if (!b && parent?._stagedChild.value == this) {
-      parent?._stagedChild.value = null;
+    if (parent == null) {
+      _writeRouteData('staged', b ? true : null);
+    } else if (b) {
+      _shared.stage(parent!.tree, tree);
+    } else if (isStaged) {
+      _shared.stage(parent!.tree, null);
     }
 
     _reportChange();
   }
 
-  // ###########
-  // stagedChild
   // ...........................................................................
-  final _stagedChild = GgValue<GgRouteTreeNode?>(seed: null);
+  /// Stages this node together with all nodes above within its region
+  void _stage() {
+    final node = _nodeToShow;
+    final newStagedNodes = node.ancestors.reversed.toList();
+    final oldStagedNodes = root.stagedDescendantsInklSelf;
 
-  void _initStagedChild() {
-    _dispose.add(() {
-      _stagedChild.dispose();
+    // Find the first level the paths differ on
+    var level = 0;
+    while (level < newStagedNodes.length &&
+        level < oldStagedNodes.length &&
+        newStagedNodes[level] == oldStagedNodes[level]) {
+      level++;
+    }
 
-      if (parent?._stagedChild.value == this) {
-        parent?._stagedChild.value = null;
-      }
-    });
+    // Only the first staged or unstaged children in the tree are faded.
+    final firstNew = newStagedNodes.elementAtOrNull(level);
+    final firstOld = oldStagedNodes.elementAtOrNull(level);
+    firstNew?.needsFade = true;
+    firstOld?.needsFade = true;
 
-    final s = _stagedChild.stream.listen((_) => _reportChange());
-    _dispose.add(s.cancel);
+    // All new nodes are staged
+    for (final newStagedNode in newStagedNodes.skip(level)) {
+      newStagedNode._setIsStaged(true);
+    }
+
+    // But only the first unstaged node is unstaged.
+    // Thus staging the old node again will restore the children
+    firstOld?._setIsStaged(false);
+
+    // Reset staging for the node's children
+    node.stagedChild?.resetStaging(recursive: false);
   }
+
+  // ...........................................................................
+  /// The node to be staged when somebody navigates to this node
+  GgRouteTreeNode get _nodeToShow {
+    if (!hasGivenTree) {
+      return child('_INDEX_') ?? this;
+    }
+
+    var node = this;
+    while (!node.isPage) {
+      final next = node.defaultChild ?? node.children.firstOrNull;
+      if (next == null) {
+        break;
+      }
+      node = next;
+    }
+    return node;
+  }
+
+  // ...........................................................................
+  /// Stages this node and makes sure all regions it lies in are visible
+  void _show() {
+    for (var owner = root.owner; owner != null; owner = owner.root.owner) {
+      if (!owner._isShown) {
+        owner._stage();
+      }
+    }
+    _stage();
+  }
+
+  // ...........................................................................
+  /// Returns true if the node is a part of the staged path of its region.
+  /// The root of a region is not, as long as the region is closed.
+  bool get _isShown => isRoot
+      ? !isRegion || stagedChild != null
+      : root.stagedDescendants.contains(this);
 
   // ################
   // navigate
@@ -1058,20 +1165,18 @@ class GgRouteTreeNode {
         // Read children.
         // If the value is a map, create a child.
         if (value is Map) {
-          findOrCreateChild(key)._parseJson(value, parseAllParamsDirectly);
+          _childToRestore(key)?._parseJson(value, parseAllParamsDirectly);
         } else {
           // .................
           // Read staged child
           if (key == stagedChildJsonKey) {
-            final childNode = findOrCreateChild(value);
-            childNode._setIsStaged(true);
-            _stagedChild.value = childNode;
+            _childToRestore(value as String)?._setIsStaged(true);
           }
 
           // ...................
           // Read semantic label
           if (key == semanticLabelJsonKey) {
-            _semanticLabel = value;
+            semanticLabel = value as String;
           }
 
           // ...........
@@ -1115,12 +1220,26 @@ class GgRouteTreeNode {
   }
 
   // ...........................................................................
-  Object _generateJson() {
+  /// Returns the child or region a saved state has data for. A given tree may
+  /// have changed since then, so null is returned when there is none.
+  GgRouteTreeNode? _childToRestore(String name) {
+    if (!hasGivenTree) {
+      return findOrCreateChild(name);
+    }
+
+    final region = _shared.childByName(tree, name, GgRouteRole.region);
+    return region == null ? child(name) : _shared.nodeOf(region);
+  }
+
+  // ...........................................................................
+  /// - [withState] The nodes of a given tree that carry route data or lie
+  ///   above such a node. Nothing is to be written for all others.
+  Map<dynamic, dynamic> _generateJson(Set<Tree<Json>>? withState) {
     final result = {};
 
     // Write staged child
-    if (_stagedChild.value != null) {
-      result[stagedChildJsonKey] = _stagedChild.value!.name;
+    if (stagedChild != null) {
+      result[stagedChildJsonKey] = stagedChild!.name;
     }
 
     // Write semantic labels
@@ -1129,21 +1248,40 @@ class GgRouteTreeNode {
     }
 
     // Write parameters
-    _params._params.forEach((name, value) {
+    _params.values.forEach((name, value) {
       result[name] = value.jsonDecodedValue;
     });
 
-    // Write children
-    _children.forEach((name, child) {
-      result[name] = child._generateJson();
-    });
+    // Write children. In a given tree those without any state are left out.
+    for (final child in _nodesToSave(withState)) {
+      final json = child._generateJson(withState);
+      if (json.isNotEmpty || !hasGivenTree) {
+        result[child.isRegion ? child.regionName : child.name] = json;
+      }
+    }
     return result;
+  }
+
+  // ...........................................................................
+  /// The children and regions a saved state can tell something about. In a
+  /// given tree no route node is created for any other node.
+  List<GgRouteTreeNode> _nodesToSave(Set<Tree<Json>>? withState) {
+    if (withState == null) {
+      return [...children];
+    }
+
+    final candidates = tree.children.where(withState.contains).toList();
+    return [
+      for (final role in [GgRouteRole.route, GgRouteRole.region])
+        for (final child in candidates)
+          if (_shared.roleOf(child) == role) _shared.nodeOf(child),
+    ];
   }
 
   // #########
   // Semantics
 
-  String? _semanticLabel;
+  String? get _semanticLabel => _RouteTree.read<String>(tree, 'label');
 
   // ...........................................................................
 }

@@ -7,9 +7,14 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:gg_json/gg_json.dart';
 import 'package:gg_router/gg_router.dart';
+import 'package:gg_tree/gg_tree.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'given_tree.dart';
 
 void main() {
   group('GgRouterDelegate', () {
@@ -347,6 +352,334 @@ void main() {
     test('dispose', () {
       final delegate = GgRouterDelegate(child: Container());
       delegate.dispose();
+    });
+  });
+
+  group('GgRouterDelegate in a given tree', () {
+    late Tree<Json> tree;
+    late GgRouteTreeNode root;
+
+    /// Streams stay in the zone they are created in. So the root is created
+    /// within the test and not in setUp.
+    void testGiven(String name, Future<void> Function(WidgetTester) body) =>
+        testWidgets(name, (tester) async {
+          tree = givenTree();
+          root = GgRouteTreeNode.fromTree(tree, scheme: givenScheme);
+          await body(tester);
+        });
+
+    late List<String> reports;
+
+    setUp(() {
+      reports = [];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.navigation, (call) async {
+            if (call.method == 'routeInformationUpdated') {
+              final args = call.arguments as Map;
+              final kind = args['replace'] == true ? 'replace' : 'add';
+              reports.add('$kind ${args['uri']}');
+            }
+            return null;
+          });
+    });
+
+    Future<GgRouterDelegate> start(
+      WidgetTester tester, {
+      String uri = '/',
+      GgRouteTreeNode? node,
+      String? defaultRoute,
+      void Function(String state)? saveState,
+      Future<String?> Function()? restoreState,
+    }) async {
+      final delegate = GgRouterDelegate(
+        root: node ?? root,
+        defaultRoute: defaultRoute,
+        saveState: saveState,
+        restoreState: restoreState,
+        child: const SizedBox(key: ValueKey('app')),
+      );
+      await tester.pumpWidget(
+        MaterialApp.router(
+          routerDelegate: delegate,
+          routeInformationParser: GgRouteInformationParser(),
+          routeInformationProvider: PlatformRouteInformationProvider(
+            initialRouteInformation: RouteInformation(uri: Uri.parse(uri)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return delegate;
+    }
+
+    /// Acts as if the browser went to another entry of its history
+    Future<void> goToEntry(WidgetTester tester, String location) async {
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'flutter/navigation',
+        const JSONMethodCodec().encodeMethodCall(
+          MethodCall('pushRouteInformation', {
+            'location': location,
+            'state': null,
+          }),
+        ),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testGiven('starts with the root or the default route', (tester) async {
+      final delegate = await start(tester);
+      expect(delegate.currentConfiguration.uri.toString(), '/');
+    });
+
+    testGiven('starts with a given default route', (tester) async {
+      final delegate = await start(tester, defaultRoute: '/wizard');
+      expect(delegate.currentConfiguration.uri.toString(), '/wizard/step-one');
+    });
+
+    testGiven('opens a deep link that only has a query', (tester) async {
+      final delegate = await start(tester, uri: '/?settings=about');
+      expect(delegate.currentConfiguration.uri.toString(), '/?settings=about');
+    });
+
+    testGiven('replaces the entry of a deep link it completes', (tester) async {
+      await start(tester, uri: '/wizard');
+      expect(reports.toSet(), {'replace /wizard/step-one'});
+    });
+
+    testGiven('adds no entry when it is started without a URI', (tester) async {
+      await start(tester);
+      expect(reports.toSet(), {'replace /'});
+    });
+
+    testGiven('shows the position the browser goes back to', (tester) async {
+      final delegate = await start(tester, uri: '/wizard/step-one');
+      reports.clear();
+      root.navigateTo('/wizard/step-two');
+      await tester.pumpAndSettle();
+      await goToEntry(tester, '/wizard/step-one');
+      expect(delegate.currentConfiguration.uri.toString(), '/wizard/step-one');
+      expect(reports, ['add /wizard/step-two', 'replace /wizard/step-one']);
+    });
+
+    testGiven('replaces an entry it completes to the position shown already', (
+      tester,
+    ) async {
+      final wizard = node(
+        'wizard',
+        data: {'isPage': false},
+        children: [node('one'), node('two')],
+      );
+      final root = GgRouteTreeNode.fromTree(
+        node('app', children: [node('home'), wizard]),
+        scheme: GgRouteScheme.example(),
+      );
+      final delegate = await start(tester, node: root, uri: '/wizard/one');
+      reports.clear();
+
+      // The wizard has no page. So the entry stands for its first step, and
+      // going back from there must not lead to it again.
+      await goToEntry(tester, '/wizard');
+      expect(delegate.currentConfiguration.uri.toString(), '/wizard/one');
+      expect(reports, ['replace /wizard/one']);
+    });
+
+    testGiven('adds an entry for a region that keeps a history', (
+      tester,
+    ) async {
+      await start(tester, uri: '/editor?item=a&tab=general');
+      reports.clear();
+      root.activeRegions.last.navigateTo('/colors');
+      await tester.pumpAndSettle();
+      expect(reports, ['add /editor?item=a&tab=colors']);
+    });
+
+    testGiven('replaces the entry for a region without a history', (
+      tester,
+    ) async {
+      await start(tester, uri: '/editor?item=a&tab=general');
+      reports.clear();
+      root.activeRegions[1].navigateTo('/c');
+      await tester.pumpAndSettle();
+      expect(reports, ['replace /editor?item=c&tab=general']);
+    });
+
+    testGiven('replaces the entry when a parameter changes', (tester) async {
+      final query = root.findOrCreateParam<String>(name: 'q', seed: '');
+      await start(tester, uri: '/editor?item=a&tab=general');
+      reports.clear();
+      query.value = 'x';
+      await tester.pumpAndSettle();
+      expect(reports, ['replace /editor?item=a&tab=general&q=x']);
+    });
+
+    for (final parameterFirst in [true, false]) {
+      final order = parameterFirst ? 'before' : 'after';
+      testGiven('adds an entry when a parameter changes $order the position '
+          'within one frame', (tester) async {
+        final query = root.findOrCreateParam<String>(name: 'q', seed: '');
+        await start(tester, uri: '/wizard/step-one');
+        reports.clear();
+
+        final changes = [
+          () => query.value = 'x',
+          () => root.navigateTo('/wizard/step-two'),
+        ];
+        for (final change in parameterFirst ? changes : changes.reversed) {
+          change();
+          await tester.idle();
+        }
+
+        await tester.pumpAndSettle();
+        expect(reports, ['add /wizard/step-two?q=x']);
+      });
+    }
+
+    testGiven('adds no entry for a position that is left within the frame', (
+      tester,
+    ) async {
+      await start(tester, uri: '/wizard/step-one');
+      reports.clear();
+      root.navigateTo('/wizard/step-two');
+      await tester.idle();
+      root.navigateTo('/wizard/step-one');
+      await tester.pumpAndSettle();
+      expect(reports, ['replace /wizard/step-one']);
+    });
+
+    testGiven('reports nothing after it was disposed', (tester) async {
+      final delegate = await start(tester, uri: '/wizard/step-one');
+      var notifications = 0;
+      delegate.addListener(() => notifications++);
+
+      // The change is to be reported with the next frame
+      root.navigateTo('/wizard/step-two');
+      await tester.idle();
+      delegate.dispose();
+      await tester.pumpAndSettle();
+      expect(notifications, 0);
+      expect(tester.takeException(), isNull);
+    });
+
+    testGiven('tells its listeners when the router is gone', (tester) async {
+      final delegate = await start(tester, uri: '/wizard/step-one');
+      var notifications = 0;
+      delegate.addListener(() => notifications++);
+      reports.clear();
+
+      // The change is to be reported with the next frame. The router is
+      // removed before.
+      root.navigateTo('/wizard/step-two');
+      await tester.idle();
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+      expect(notifications, 1);
+      expect(reports, isEmpty);
+      delegate.dispose();
+    });
+
+    testGiven('saves a state that names the nodes with a position only', (
+      tester,
+    ) async {
+      final states = <String>[];
+      await start(tester, uri: '/wizard/step-one', saveState: states.add);
+      root.navigateTo('/wizard/step-two');
+      await tester.pumpAndSettle();
+      expect(
+        states.last,
+        '{"__stagedChild":"wizard","wizard":{"__stagedChild":"step-two"}}',
+      );
+    });
+
+    testGiven('does not put a state together when nobody saves it', (
+      tester,
+    ) async {
+      // A parameter without a text cannot be a part of a saved state
+      root.findOrCreateParam<Object>(name: 'any', seed: const Object());
+      await start(tester, uri: '/wizard/step-one');
+      root.navigateTo('/wizard/step-two');
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
+    testGiven('starts with the default route when the saved state cannot be '
+        'read', (tester) async {
+      final errors = <String>[];
+      root.errorHandler = (error) => errors.add(error.id);
+      final delegate = await start(
+        tester,
+        defaultRoute: '/wizard',
+        restoreState: () async => 'no state',
+      );
+
+      expect(errors, ['GRC008475']);
+      expect(find.byKey(const ValueKey('app')), findsOneWidget);
+      expect(delegate.currentConfiguration.uri.toString(), '/wizard/step-one');
+    });
+
+    testGiven('starts when the saved state cannot be loaded', (tester) async {
+      final uncaught = <Object>[];
+      late GgRouterDelegate delegate;
+      runZonedGuarded(
+        () => delegate = GgRouterDelegate(
+          root: root,
+          restoreState: () => Future.error(StateError('gone')),
+          child: const SizedBox(key: ValueKey('app')),
+        ),
+        (error, _) => uncaught.add(error),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp.router(
+          routerDelegate: delegate,
+          routeInformationParser: GgRouteInformationParser(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(uncaught.single, isStateError);
+      expect(find.byKey(const ValueKey('app')), findsOneWidget);
+    });
+  });
+
+  group('GgRouterDelegate with a growing tree', () {
+    testWidgets('applies the query of a start URI without a path', (
+      tester,
+    ) async {
+      final node = GgRouteTreeNode.newRoot();
+      final c = node.findOrCreateParam<int>(name: 'c', seed: 1);
+      final delegate = GgRouterDelegate(
+        root: node,
+        defaultRoute: '/home',
+        child: const SizedBox(),
+      );
+      await delegate.setInitialRoutePath(
+        RouteInformation(uri: Uri.parse('/?c=5')),
+      );
+      expect(c.value, 5);
+      expect(node.stagedChildPath, 'home');
+      delegate.dispose();
+    });
+
+    testWidgets('starts with the default route when the saved state cannot '
+        'be read', (tester) async {
+      final errors = <String>[];
+      final delegate = GgRouterDelegate(
+        defaultRoute: '/home',
+        restoreState: () async => '[1, 2]',
+        child: const SizedBox(key: ValueKey('app')),
+      );
+      delegate.root.errorHandler = (error) => errors.add(error.id);
+
+      await tester.pumpWidget(
+        MaterialApp.router(
+          routerDelegate: delegate,
+          routeInformationParser: GgRouteInformationParser(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(errors, ['GRC008476']);
+      expect(find.byKey(const ValueKey('app')), findsOneWidget);
+      expect(delegate.root.stagedChildPath, 'home');
     });
   });
 }

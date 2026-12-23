@@ -4,11 +4,15 @@
 // Use of this source code is governed by terms that can be
 // found in the LICENSE file in the root of this package.
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gg_easy_widget_test/gg_easy_widget_test.dart';
+import 'package:gg_json/gg_json.dart';
 import 'package:gg_router/gg_router.dart';
+import 'package:gg_tree/gg_tree.dart';
 import 'package:gg_value/gg_value.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'given_tree.dart';
 
 // #############################################################################
 class TestRouteInformationProvider extends RouteInformationProvider
@@ -1335,6 +1339,77 @@ void main() {
           expect(didCheck, true);
         },
       );
+    });
+  });
+
+  group('GgRouter in a given tree', () {
+    late Tree<Json> tree;
+    late GgRouteTreeNode root;
+
+    /// Streams stay in the zone they are created in. So the root is created
+    /// within the test and not in setUp.
+    void testGiven(String name, Future<void> Function(WidgetTester) body) =>
+        testWidgets(name, (tester) async {
+          tree = givenTree();
+          root = GgRouteTreeNode.fromTree(tree, scheme: givenScheme);
+          await body(tester);
+        });
+
+    testGiven('shows the routes of the tree and creates no nodes', (
+      tester,
+    ) async {
+      final errors = <String>[];
+      root.errorHandler = (error) => errors.add(error.id);
+      root.navigateTo('/wizard/step-one');
+      final before = tree.childByPath('wizard').children.length;
+
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: GgRouter.root(
+            node: root.child('wizard')!,
+            child: GgRouter(
+              {
+                '_INDEX_': (_) => const Text('index'),
+                'step-one': (_) => const Text('one'),
+                'step-two': (_) => const Text('two'),
+              },
+              key: const ValueKey('router'),
+              defaultRoute: 'step-one',
+              semanticLabels: const {
+                '_INDEX_': 'Index',
+                'step-two': 'Second step',
+              },
+            ),
+          ),
+        ),
+      );
+      expect(find.text('one'), findsOneWidget);
+
+      root.navigateTo('/wizard/step-two');
+      await tester.pumpAndSettle();
+      expect(find.text('two'), findsOneWidget);
+      expect(root.semanticLabelForPath('/wizard/step-two'), 'Second step');
+
+      // The router does not offer this route, although the tree has it
+      root.navigateTo('/wizard/step-three');
+      await tester.pumpAndSettle();
+      expect(errors, ['GRC008448']);
+      expect(find.text('two'), findsOneWidget);
+      expect(tree.childByPath('wizard').children, hasLength(before));
+    });
+  });
+
+  group('GgRouter.root', () {
+    testWidgets('shows a new child', (tester) async {
+      final node = GgRouteTreeNode.newRoot();
+      Widget router(String text) => Directionality(
+        textDirection: TextDirection.ltr,
+        child: GgRouter.root(node: node, child: Text(text)),
+      );
+      await tester.pumpWidget(router('one'));
+      await tester.pumpWidget(router('two'));
+      expect(find.text('two'), findsOneWidget);
     });
   });
 }

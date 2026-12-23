@@ -5,7 +5,7 @@
       "name": "base",
       "package": "helix",
       "ecosystem": null,
-      "resolvedVersion": "1.18.0",
+      "resolvedVersion": "1.19.0",
       "via": null,
       "hash": "0x6883da335b415f9d"
     },
@@ -135,7 +135,7 @@
     "claudeMdFromDna": false,
     "blockHash": "0xc64d9dfbf32f4a91"
   },
-  "baseVersion": "1.18.0",
+  "baseVersion": "1.19.0",
   "baseHash": "0x6883da335b415f9d",
   "configHash": "0x23242e1fce95a1c5",
   "gitignoreHash": "0x53e1b881e34c4f95",

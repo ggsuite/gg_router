@@ -2,11 +2,61 @@
 
 ## Unreleased
 
+This is a major version: the route tree is kept in a `gg_tree`, and some
+things behave differently than in version 3, see "Changed".
+
+### Added
+
+- Add a blog post about routes in a gg_tree
+- Navigate on a given tree: `GgRouteTreeNode.fromTree` reads the routes from a
+`gg_tree`. A `GgRouteScheme` tells how: `roleOf` with `GgRouteRole.route`,
+`region` and `none`, `segmentOf`, `isPage`, `isLayer`, `defaultChildOf` and
+`addsHistoryEntry`. A route the tree does not have is reported as the error
+`GRC008510` instead of being created
+- Regions, several active paths in one tree and one URI: `regions`,
+`activeRegions`, `owner`, `regionName` and `close()`
+- `navigateToTree` opens the route of any node of a given tree
+- `refresh()` brings the routes in line with a given tree after data the scheme
+reads have changed
+- `uri`, `navigateToUri` and `applyUriParams` convert the position into a URI
+and back. With a given tree, parameters having their initial value are left
+out of the URI
+- `GgRouteOutlet` shows the pages of a region with `pageTransition`,
+`layerTransition`, `slideToSide`, `slideFromBottom`, `slideFromTop` and
+`onMovingChange`
+- `layers` and `GgRouteLayer` tell which pages lie over each other
+- The position is data of the tree: `GgRouteTreeNode.tree` and `dataKey`
+- The errors `GRC008511` for a URI parameter that cannot be read and
+`GRC008512` for a name two active regions or parameters use in the URI
+- `example` constructors for `GgRouteScheme`, `GgRouteLayer` and
+`GgRouteTransition`
+
 ### Changed
 
 - Upgrade the DNA
 - Upgrade the SDK, the dependencies and the DNA
 - Upgrade the SDK and the DNA and run migrate_doc_structure.dart
+- Name the users in index.jsonc
+- Use a general example for the case of URI segments
+- BREAKING: `gg_tree` and `gg_json` are dependencies now. `path`,
+`pathSegments` and `pathHashCode` of `GgRouteTreeNode` can only be read
+- BREAKING: The text of a parameter in the URI is the one its `stringify`
+function returns, not `toString()`
+- BREAKING: A `/` within a query value is not written as `%2F` anymore
+- BREAKING: A start URI that only has a query is applied. Before it was
+ignored
+- BREAKING: The start URI is applied before the first `GgRouter` is built, and
+not after the default route was shown
+- Fix what a review of the route tree has found
+- Name refresh in index.jsonc
+
+### Fixed
+
+- Keep the route tree in a gg_tree
+- `GgRouter.root` shows a new child
+- A saved state that cannot be read does not keep the app from starting
+anymore. It is reported to the error handler of the root node
+- The saved state is only put together when `saveState` is set
 
 ## 3.4.0 - 2026-11-15
 
