@@ -1,7 +1,7 @@
 name: gg_router
 description: Create nested routes. Sync app state and browser URL. Navigate absolutely and relatively. Animate route transitions. Save and restore state. Manage URI query parameters.
 
-version: 3.4.0
+version: 4.0.0
 repository: https://github.com/inlavigo/gg_router
 
 environment:
@@ -13,6 +13,8 @@ dependencies:
     sdk: flutter
   flutter_web_plugins:
     sdk: flutter
+  gg_json: ^4.3.0
+  gg_tree: ^2.9.0
   gg_value: ^1.8.0
   gg_once_per_cycle: ^1.5.0
 
