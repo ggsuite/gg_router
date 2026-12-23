@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.2.0 - 2026-12-23
+
+### Changed
+
+- Let a layer keep in use what lies below it
+
 ## 4.1.0 - 2026-12-23
 
 ### Added

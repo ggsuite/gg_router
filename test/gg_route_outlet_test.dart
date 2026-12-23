@@ -401,6 +401,54 @@ void main() {
       expect(find.text('at rest'), findsOneWidget);
     });
 
+    testOutlet('keeps what lies below in use when a page covers nothing', (
+      tester,
+    ) async {
+      Future<int> tapBelow({
+        required String layer,
+        required bool Function(GgRouteTreeNode) coversBelow,
+      }) async {
+        var taps = 0;
+        root.navigateTo('/wizard/step-two/$layer');
+        await tester.pumpWidget(
+          Directionality(
+            key: UniqueKey(),
+            textDirection: TextDirection.ltr,
+            child: GgRouteOutlet(
+              node: root,
+              duration: duration,
+              coversBelow: coversBelow,
+              builder: (_, node) => node.name == 'step-two'
+                  ? GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => taps++,
+                    )
+                  : const Align(
+                      alignment: Alignment.topLeft,
+                      child: SizedBox(width: 10, height: 10),
+                    ),
+            ),
+          ),
+        );
+        await tester.tapAt(const Offset(400, 300));
+        await tester.pump();
+        return taps;
+      }
+
+      final byDefault = GgRouteOutlet(builder: (_, _) => const SizedBox());
+      expect(
+        await tapBelow(layer: 'options', coversBelow: byDefault.coversBelow),
+        0,
+      );
+
+      // The page decides and not the layer. So a layer can cover what lies
+      // below with one of its pages only.
+      bool covers(GgRouteTreeNode page) => page.name == 'first';
+      expect(await tapBelow(layer: 'options', coversBelow: covers), 1);
+      expect(await tapBelow(layer: 'assistant/first', coversBelow: covers), 0);
+      expect(await tapBelow(layer: 'assistant/second', coversBelow: covers), 1);
+    });
+
     testOutlet('tells transitions where a page comes from and goes to', (
       tester,
     ) async {
