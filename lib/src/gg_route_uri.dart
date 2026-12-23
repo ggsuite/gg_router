@@ -60,7 +60,7 @@ extension GgRouteUri on GgRouteTreeNode {
   ///
   /// With a given tree
   ///
-  /// - regions that may be empty are closed when [uri] does not name them,
+  /// - regions that may be closed are closed when [uri] does not name them,
   ///   other regions stay where they are,
   /// - parameters that are missing get their initial value,
   /// - a path that does not exist is followed as far as possible. What is

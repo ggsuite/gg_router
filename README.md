@@ -450,11 +450,19 @@ query parameter:
 - `region.owner` is the node a region hangs on, `region.regionName` the name of
   its query parameter.
 - `root.activeRegions` lists the root node and the root nodes of all regions
-  that are visible and have a staged route, from the outside to the inside.
+  that are visible and open, from the outside to the inside.
 - A region keeps its position while it is not visible.
-- A region that `isLayer` returns true for may be empty. `region.close()`
-  closes it, navigating within it opens it again. All other regions show
-  their default route as soon as they become visible.
+- A region that `isLayer` returns true for may be closed. `region.close()`
+  closes it, navigating within it opens it again. `region.isOpen` tells which
+  is the case. All other regions show their default route as soon as they
+  become visible.
+- A region that is a layer can have a page of its own: return true for it from
+  `isPage`. Navigate to the region itself to open it there, e.g. with
+  `region.navigateTo('.')`. The URI names it with an empty value, like
+  `/articles?settings=`.
+- A closed region remembers where it was closed. `region.navigateTo('_LAST_')`
+  opens it there again, also after the state was saved and restored. The first
+  time it opens the default child, or its own page when there is none.
 - `addsHistoryEntry` decides whether moving within a region adds an entry to
   the history of the browser. Otherwise the current entry is replaced, as it
   is when a parameter changes. All changes of one frame make one entry.
@@ -503,7 +511,7 @@ given tree
 
 - parameters that have their initial value are left out of the URI, and
   parameters a URI does not name are set back to it,
-- a region that may be empty is closed when the URI does not name it. All
+- a region that may be closed is closed when the URI does not name it. All
   other regions stay where they are,
 - a start URI that only has a query, like `/?filter=size`, is a position: the
   main region shows its root.

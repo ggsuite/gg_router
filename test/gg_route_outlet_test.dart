@@ -461,4 +461,60 @@ void main() {
       expect(other.leavesForward, isFalse);
     });
   });
+
+  group('GgRouteOutlet of a region with a page of its own', () {
+    testOutlet('shows the page, a child and slides out when closed', (
+      tester,
+    ) async {
+      root = GgRouteTreeNode.fromTree(
+        treeWithOverlay(),
+        scheme: GgRouteScheme.example(),
+      )..navigateTo('/home');
+      final settings = root.regions.single;
+      final page = find.byWidgetPredicate(
+        (e) => e is _Page && identical(e.node, settings),
+      );
+      final about = find.byWidgetPredicate(
+        (e) => e is _Page && identical(e.node, settings.child('about')),
+      );
+
+      await tester.pumpWidget(outlet(node: settings));
+      expect(find.byType(_Page), findsNothing);
+
+      // The layer comes from the bottom
+      settings.navigateTo('.');
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(duration ~/ 2);
+      expect(tester.getTopLeft(page).dy, closeTo(height / 2, 1));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(page), Offset.zero);
+
+      // A child comes from the right, the page returns from the left
+      settings.navigateTo('/about');
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(duration ~/ 2);
+      expect(tester.getTopLeft(about).dx, closeTo(width / 2, 1));
+      expect(tester.getTopLeft(page).dx, closeTo(-width / 2, 1));
+      await tester.pumpAndSettle();
+      expect(page, findsNothing);
+
+      settings.navigateTo('.');
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(duration ~/ 2);
+      expect(tester.getTopLeft(page).dx, closeTo(-width / 2, 1));
+      await tester.pumpAndSettle();
+      expect(about, findsNothing);
+
+      settings.close();
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(duration ~/ 2);
+      expect(tester.getTopLeft(page).dy, closeTo(height / 2, 1));
+      await tester.pumpAndSettle();
+      expect(find.byType(_Page), findsNothing);
+    });
+  });
 }

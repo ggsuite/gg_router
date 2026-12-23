@@ -91,3 +91,21 @@ final givenScheme = GgRouteScheme(
   },
   addsHistoryEntry: (region) => region.data['isSelection'] != true,
 );
+
+/// A tree whose region `settings` lies over the content and has a page of its
+/// own. Read it with [GgRouteScheme.example].
+Tree<Json> treeWithOverlay({Json data = const {}}) => node(
+  'app',
+  children: [
+    node('home'),
+    node('garden'),
+    node(
+      'settings',
+      data: {'role': 'region', 'isLayer': true, 'isPage': true, ...data},
+      children: [
+        node('about'),
+        node('language', children: [node('german'), node('english')]),
+      ],
+    ),
+  ],
+);

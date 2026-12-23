@@ -361,8 +361,8 @@ class _RouteTree {
         _report(parent);
       case TreeRemoveChange(:final node, :final parent):
         _onRemoved(node, parent);
-      case TreeKeyChange(:final node):
-        _onKeyChange(node);
+      case TreeKeyChange(:final node, :final oldKey):
+        _onKeyChange(node, oldKey);
     }
   }
 
@@ -395,7 +395,7 @@ class _RouteTree {
 
   // ...........................................................................
   /// Follows a node that has got another key
-  void _onKeyChange(Tree<Json> node) {
+  void _onKeyChange(Tree<Json> node, String oldKey) {
     final parent = node.parent;
     if (parent == null) {
       return;
@@ -405,6 +405,11 @@ class _RouteTree {
       stage(parent, node);
     } else {
       _resolve(parent);
+    }
+
+    const lastKey = GgRouteTreeNode._lastKey;
+    if (read<String>(parent, lastKey) == oldKey) {
+      write(parent, lastKey, node.key);
     }
     _report(parent);
   }

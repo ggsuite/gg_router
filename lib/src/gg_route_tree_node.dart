@@ -222,13 +222,13 @@ class GgRouteTreeNode {
   ];
 
   // ...........................................................................
-  /// This root node and the root nodes of all regions having a staged route
-  /// and hanging on a staged node, from the outside to the inside.
+  /// This root node and the root nodes of all regions that are open and hang
+  /// on a staged node, from the outside to the inside. See [isOpen].
   List<GgRouteTreeNode> get activeRegions => [
     this,
     for (final node in [this, ...stagedDescendants])
       for (final region in node.regions)
-        if (region.stagedChild != null) ...region.activeRegions,
+        if (region.isOpen) ...region.activeRegions,
   ];
 
   // ...........................................................................
@@ -246,8 +246,25 @@ class GgRouteTreeNode {
       _shared.scheme?.addsHistoryEntry(root.tree) ?? true;
 
   // ...........................................................................
-  /// Closes a region: none of its routes is staged anymore.
+  /// Returns true if this root node shows something.
+  ///
+  /// A region is open while one of its routes is staged. A region that is a
+  /// layer and has a page of its own is also open at that page: when it is
+  /// staged itself and none of its routes is.
+  bool get isOpen =>
+      !isRegion || stagedChild != null || (isLayer && isPage && isStaged);
+
+  // ...........................................................................
+  /// Closes a region: neither the region nor one of its routes is staged
+  /// anymore.
+  ///
+  /// The region remembers where it was closed. Navigate to `_LAST_` to open
+  /// it there again.
   void close() {
+    // A region that is closed already keeps what it remembers
+    if (isRegion && isOpen) {
+      _writeRouteData(_lastKey, stagedChild?.tree.key ?? _ownPage);
+    }
     stagedChild?.needsFade = true;
     stagedChild?._setIsStaged(false);
     _setIsStaged(false);
@@ -370,7 +387,8 @@ class GgRouteTreeNode {
   /// Returns descendant that matches the path. Creates the node when needed.
   /// - `.` addresses node itself
   /// - `..` addresses parent node
-  /// - '_LAST_' - addresses child that was last staged or the defaultChild
+  /// - '_LAST_' - addresses child that was last staged or the defaultChild.
+  ///   For a closed region it is the page the region was closed at.
   GgRouteTreeNode descendants({required List<String> path}) {
     var result = (isIndexChild ? parent : this)!;
 
@@ -383,8 +401,7 @@ class GgRouteTreeNode {
         }
         result = result.parent!;
       } else if (element == '_LAST_') {
-        GgRouteTreeNode? stagedChild =
-            result.stagedChild ?? result.defaultChild;
+        GgRouteTreeNode? stagedChild = result._lastChild;
 
         while (stagedChild != null) {
           result = stagedChild;
@@ -760,6 +777,12 @@ class GgRouteTreeNode {
   static const stagedChildJsonKey = '__stagedChild';
   static const semanticLabelJsonKey = '__semanticLabel';
 
+  /// This key marks a region that is open at its own page in JSON
+  static const isOpenJsonKey = '__isOpen';
+
+  /// This key is used to store where a region was closed to JSON
+  static const lastChildJsonKey = '__lastChild';
+
   // ...........................................................................
   /// Reads the JSON string and creates routes and  parameters. Parameters that
   /// are not still existing in the route tree are safed in the right nodes for
@@ -1024,6 +1047,25 @@ class GgRouteTreeNode {
   // ########
   // Staging
 
+  /// The key a closed region keeps the key of the child under that was open
+  static const _lastKey = 'last';
+
+  /// Stands for the page of the region itself where a child is named
+  static const _ownPage = '.';
+
+  // ...........................................................................
+  /// The child `_LAST_` leads to. Null when it leads to the node itself.
+  GgRouteTreeNode? get _lastChild {
+    final last = isOpen ? null : _RouteTree.read<String>(tree, _lastKey);
+    if (last == _ownPage) {
+      return null;
+    }
+
+    final child = last == null ? null : tree.childByKey(last);
+    final isRoute = child != null && _shared.isOwn(child, GgRouteRole.route);
+    return isRoute ? _shared.nodeOf(child) : stagedChild ?? defaultChild;
+  }
+
   // ...........................................................................
   /// Feeds the stream returned by [onIsStaged]
   late final GgValue<bool> _isStaged;
@@ -1046,6 +1088,9 @@ class GgRouteTreeNode {
   void _setIsStaged(bool b) {
     if (parent == null) {
       _writeRouteData('staged', b ? true : null);
+      if (b) {
+        _writeRouteData(_lastKey, null);
+      }
     } else if (b) {
       _shared.stage(parent!.tree, tree);
     } else if (isStaged) {
@@ -1120,10 +1165,8 @@ class GgRouteTreeNode {
 
   // ...........................................................................
   /// Returns true if the node is a part of the staged path of its region.
-  /// The root of a region is not, as long as the region is closed.
-  bool get _isShown => isRoot
-      ? !isRegion || stagedChild != null
-      : root.stagedDescendants.contains(this);
+  /// The root of a region is, as long as the region is open.
+  bool get _isShown => isRoot ? isOpen : root.stagedDescendants.contains(this);
 
   // ################
   // navigate
@@ -1166,6 +1209,11 @@ class GgRouteTreeNode {
         // If the value is a map, create a child.
         if (value is Map) {
           _childToRestore(key)?._parseJson(value, parseAllParamsDirectly);
+        } else if (key == isOpenJsonKey) {
+          stagedChild?._setIsStaged(false);
+          _setIsStaged(true);
+        } else if (key == lastChildJsonKey) {
+          _restoreLastChild(value as String);
         } else {
           // .................
           // Read staged child
@@ -1220,6 +1268,16 @@ class GgRouteTreeNode {
   }
 
   // ...........................................................................
+  /// Restores where the region was closed. A region that is open is not
+  /// touched.
+  void _restoreLastChild(String name) {
+    final last = name == _ownPage ? name : child(name)?.tree.key;
+    if (!isOpen && last != null) {
+      _writeRouteData(_lastKey, last);
+    }
+  }
+
+  // ...........................................................................
   /// Returns the child or region a saved state has data for. A given tree may
   /// have changed since then, so null is returned when there is none.
   GgRouteTreeNode? _childToRestore(String name) {
@@ -1240,6 +1298,15 @@ class GgRouteTreeNode {
     // Write staged child
     if (stagedChild != null) {
       result[stagedChildJsonKey] = stagedChild!.name;
+    } else if (isRegion && isOpen) {
+      result[isOpenJsonKey] = true;
+    }
+
+    // Write where a region was closed
+    final last = isOpen ? null : _RouteTree.read<String>(tree, _lastKey);
+    if (last != null) {
+      final name = last == _ownPage ? last : _lastChild?.name;
+      result.addAll({lastChildJsonKey: ?name});
     }
 
     // Write semantic labels

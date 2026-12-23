@@ -42,7 +42,7 @@ class GgRouteScheme {
   ///   without one goes on to its default child.
   /// - [isLayer] Does the node lie over the page it was opened from, instead
   ///   of replacing it? A region that is a layer may be closed, i.e. have no
-  ///   active route at all.
+  ///   active route at all. If it [isPage], it can be open at its own page.
   /// - [defaultChildOf] The child to be opened with a node that has no page.
   ///   Null takes the first one, and so does a node that is no route.
   /// - [addsHistoryEntry] Does moving within the region add an entry to the

@@ -1,5 +1,22 @@
 # Changelog
 
+## 4.1.0 - 2026-12-23
+
+### Added
+
+- A region that is a layer can be open at a page of its own: when `isPage` is
+true for it, navigating to the region itself opens it. The URI names it with an
+empty value, like `/?settings=`
+- `_LAST_` opens a closed region where it was closed
+- `isOpen` tells whether a region is open
+- The saved state (`json`) keeps both, under the keys `__isOpen` and
+`__lastChild`
+
+### Changed
+
+- A region that is a layer and has a page of its own shows that page when its
+open child is removed from the tree. Before it was closed
+
 ## 4.0.0 - 2026-12-23
 
 This is a major version: the route tree is kept in a `gg_tree`, and some

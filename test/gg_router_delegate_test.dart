@@ -503,6 +503,29 @@ void main() {
       expect(reports, ['replace /editor?item=c&tab=general']);
     });
 
+    for (final (keepsHistory, kind) in [(true, 'add'), (false, 'replace')]) {
+      testGiven('reports "$kind" when a region is opened at its own page and '
+          'closed', (tester) async {
+        final root = GgRouteTreeNode.fromTree(
+          treeWithOverlay(data: {'keepsHistory': keepsHistory}),
+          scheme: GgRouteScheme.example(),
+        );
+        final delegate = await start(tester, node: root, uri: '/home');
+        reports.clear();
+
+        root.regions.single.navigateTo('.');
+        await tester.pumpAndSettle();
+        root.regions.single.close();
+        await tester.pumpAndSettle();
+        expect(reports, ['$kind /home?settings=', '$kind /home']);
+
+        // An entry of the browser opens it again
+        await goToEntry(tester, '/home?settings=');
+        expect(root.regions.single.isOpen, isTrue);
+        expect('${delegate.currentConfiguration.uri}', '/home?settings=');
+      });
+    }
+
     testGiven('replaces the entry when a parameter changes', (tester) async {
       final query = root.findOrCreateParam<String>(name: 'q', seed: '');
       await start(tester, uri: '/editor?item=a&tab=general');
