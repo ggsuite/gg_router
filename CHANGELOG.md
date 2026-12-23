@@ -1,12 +1,10 @@
 # Changelog
 
-## Unreleased
+## 4.2.0 - 2026-12-23
 
 ### Changed
 
 - Let a layer keep in use what lies below it
-
-Add coversBelow to GgRouteOutlet, by default every layer covers
 
 ## 4.1.0 - 2026-12-23
 
@@ -262,7 +260,6 @@ tree be managed outside the widget hierarchy.
 - They must get the name `*INDEX*.
 
 - Renamed several identifiers.
-
 
 ## 1.0.0-beta.4 - 2021-03-13
 
