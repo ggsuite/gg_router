@@ -5,6 +5,7 @@
 ### Changed
 
 - Uncover the page below a closing layer, close layers faster
+- Tell how a closing layer uncovers its page
 
 ## 4.2.0 - 2026-12-23
 
@@ -266,6 +267,7 @@ tree be managed outside the widget hierarchy.
 - They must get the name `*INDEX*.
 
 - Renamed several identifiers.
+
 
 ## 1.0.0-beta.4 - 2021-03-13
 
