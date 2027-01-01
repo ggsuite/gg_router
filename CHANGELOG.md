@@ -267,7 +267,6 @@ tree be managed outside the widget hierarchy.
 
 - Renamed several identifiers.
 
-
 ## 1.0.0-beta.4 - 2021-03-13
 
 - Save and restore route tree
