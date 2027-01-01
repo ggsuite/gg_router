@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.2.1 - 2027-01-01
+
+### Changed
+
+- Uncover the page below a closing layer, close layers faster
+- Tell how a closing layer uncovers its page
+- Keep the page still below a layer that is opened
+
 ## 4.2.0 - 2026-12-23
 
 ### Changed

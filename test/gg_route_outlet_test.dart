@@ -97,6 +97,7 @@ void main() {
     GgRouteTreeNode? node,
     GgRoutePageBuilder? builder,
     GgRouteTransitionBuilder layerTransition = GgRouteOutlet.slideFromBottom,
+    Curve curve = Curves.linear,
   }) => Directionality(
     textDirection: TextDirection.ltr,
     child: GgRouter.root(
@@ -104,7 +105,7 @@ void main() {
       child: GgRouteOutlet(
         node: node,
         duration: duration,
-        curve: Curves.linear,
+        curve: curve,
         layerTransition: layerTransition,
         onMovingChange: moving.add,
         builder: builder ?? (context, node) => _Page(node),
@@ -563,6 +564,140 @@ void main() {
       expect(tester.getTopLeft(page).dy, closeTo(height / 2, 1));
       await tester.pumpAndSettle();
       expect(find.byType(_Page), findsNothing);
+    });
+  });
+
+  group('GgRouteOutlet with layers beside a page', () {
+    /// `settings` lies beside `home`, and `question` beside `first`. So a page
+    /// is not below its layer in the tree, but is so for the user.
+    void testLayers(String name, Future<void> Function(WidgetTester) body) =>
+        testOutlet(name, (tester) async {
+          root = GgRouteTreeNode.fromTree(
+            node(
+              'app',
+              kind: 'flow',
+              children: [
+                node(
+                  'home',
+                  children: [
+                    node(
+                      'wizard',
+                      kind: 'flow',
+                      data: {'isLayer': true},
+                      children: [
+                        node('first'),
+                        node('question', data: {'isLayer': true}),
+                      ],
+                    ),
+                  ],
+                ),
+                node('settings', data: {'isLayer': true}),
+              ],
+            ),
+            scheme: givenScheme,
+          );
+          await body(tester);
+        });
+
+    /// What is on the screen, the lowest first
+    List<String> shown(WidgetTester tester) => [
+      for (final page in tester.widgetList<_Page>(find.byType(_Page)))
+        page.node.path,
+    ];
+
+    testLayers('uncovers the page again when a layer is closed', (
+      tester,
+    ) async {
+      root.navigateTo('/home');
+      await tester.pumpWidget(outlet());
+      await go(tester, () => root.navigateTo('/settings'));
+      await half(tester);
+      expect(shown(tester), ['/home', '/settings']);
+      expect(offsetOf(tester, '/home'), Offset.zero);
+      expect(offsetOf(tester, '/settings').dy, closeTo(height / 2, 1));
+      await tester.pumpAndSettle();
+      expect(shown(tester), ['/settings']);
+
+      await go(tester, () => root.navigateTo('/home'));
+      await half(tester);
+      expect(shown(tester), ['/home', '/settings']);
+      expect(offsetOf(tester, '/home'), Offset.zero);
+      expect(offsetOf(tester, '/settings').dy, closeTo(height / 2, 1));
+
+      // The page can be used at once
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      expect(find.text('/home 1'), findsOneWidget);
+      expect(shown(tester), ['/home']);
+      expect(moving, [true, false, true, false]);
+    });
+
+    testLayers('keeps the page below a layer that is opened again', (
+      tester,
+    ) async {
+      root.navigateTo('/settings');
+      await tester.pumpWidget(outlet());
+      await go(tester, () => root.navigateTo('/home'));
+      await half(tester);
+      await go(tester, () => root.navigateTo('/settings'));
+      await tester.pump(duration ~/ 4);
+      expect(shown(tester), ['/home', '/settings']);
+      expect(offsetOf(tester, '/settings').dy, closeTo(height / 4, 1));
+      await tester.pumpAndSettle();
+      expect(shown(tester), ['/settings']);
+      expect(_Page.created, ['/settings', '/home']);
+    });
+
+    testLayers('keeps the page still when the user turns around', (
+      tester,
+    ) async {
+      root.navigateTo('/home');
+      await tester.pumpWidget(outlet());
+      await go(tester, () => root.navigateTo('/settings'));
+      await half(tester);
+      await go(tester, () => root.navigateTo('/home'));
+      await tester.pump(duration ~/ 4);
+      expect(shown(tester), ['/home', '/settings']);
+      expect(offsetOf(tester, '/home'), Offset.zero);
+      expect(offsetOf(tester, '/settings').dy, closeTo(height * 3 / 4, 1));
+      await tester.pumpAndSettle();
+      expect(shown(tester), ['/home']);
+      expect(_Page.created, ['/home', '/settings']);
+      expect(moving, [true, false]);
+    });
+
+    testLayers('puts a layer that comes back between the others', (
+      tester,
+    ) async {
+      root.navigateTo('/home/wizard/question');
+      await tester.pumpWidget(outlet());
+      expect(shown(tester), ['/home', '/home/wizard/question']);
+
+      await go(tester, () => root.navigateTo('/home/wizard/first'));
+      await half(tester);
+      expect(shown(tester), [
+        '/home',
+        '/home/wizard/first',
+        '/home/wizard/question',
+      ]);
+      expect(offsetOf(tester, '/home/wizard/first'), Offset.zero);
+      await tester.pumpAndSettle();
+      expect(shown(tester), ['/home', '/home/wizard/first']);
+    });
+
+    testLayers('closes a layer as fast as it opens it', (tester) async {
+      root.navigateTo('/home');
+      await tester.pumpWidget(outlet(curve: const Cubic(0.32, 0.72, 0, 1)));
+      await go(tester, () => root.navigateTo('/settings'));
+      await tester.pump(duration ~/ 4);
+      final left = offsetOf(tester, '/settings').dy;
+      expect(left, lessThan(height / 4));
+      await tester.pumpAndSettle();
+
+      await go(tester, () => root.navigateTo('/home'));
+      await tester.pump(duration ~/ 4);
+      expect(offsetOf(tester, '/settings').dy, closeTo(height - left, 1));
+      await tester.pumpAndSettle();
     });
   });
 }

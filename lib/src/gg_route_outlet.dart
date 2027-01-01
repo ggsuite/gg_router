@@ -114,7 +114,8 @@ class GgRouteOutlet extends StatefulWidget {
   ///   layer shows this page? By default it always is: it takes no touches,
   ///   has no focus and is not read out. A page that covers nothing should
   ///   be transparent where it lets touches through.
-  /// - [duration] and [curve] The timing of all transitions
+  /// - [duration] and [curve] The timing of all transitions. A layer that is
+  ///   closed starts as fast as it does when it is opened.
   /// - [onMovingChange] Is called with true when transitions start and with
   ///   false when all of them have come to rest. It is not called while
   ///   widgets are built: what comes up then is told when the frame is done.
@@ -237,17 +238,32 @@ class _Page {
 // #############################################################################
 /// A layer being shown
 class _Layer {
-  _Layer({required this.start, required this.enter});
+  _Layer({required this.start, required this.enter, required Curve curve})
+    : entering = CurvedAnimation(
+        parent: enter,
+        curve: curve,
+        reverseCurve: curve.flipped,
+      );
 
   final GgRouteTreeNode start;
   final AnimationController enter;
+
+  /// [enter] with its curve. A layer leaves as it came: fast at first, slow at
+  /// the end.
+  final CurvedAnimation entering;
+
   final List<_Page> pages = [];
   bool isClosing = false;
+
+  /// Is it closing because a layer within it was opened? It stands still then,
+  /// until that one covers it.
+  bool isCovered = false;
 
   /// The page that is or becomes visible
   _Page get page => pages.lastWhere((e) => !e.isLeaving);
 
   void dispose() {
+    entering.dispose();
     enter.dispose();
     for (final page in pages) {
       page.dispose();
@@ -354,46 +370,63 @@ class _GgRouteOutletState extends State<GgRouteOutlet>
 
     for (final GgRouteLayer(:start, :page) in _node!.layers) {
       final existing = old.where((e) => identical(e.start, start)).firstOrNull;
-      final layer = existing ?? _createLayer(start, animate: animate);
+      final layer = existing ?? _addLayer(start, animate: animate);
       _openLayer(layer);
       _showPage(layer, page, animate: animate && existing != null);
       next.add(layer);
     }
 
-    // Closing layers lie over the ones that remain, but under new ones
-    final closing = old.where((e) => !next.contains(e)).toList();
-    closing.forEach(_closeLayer);
-    final remaining = next.where(old.contains).length;
-
-    _layers
-      ..clear()
-      ..addAll([...next.take(remaining), ...closing, ...next.skip(remaining)]);
+    for (final layer in old.where((e) => !next.contains(e))) {
+      final start = layer.start;
+      _closeLayer(
+        layer,
+        isCovered: next.any((e) => e.start.ancestors.contains(start)),
+      );
+    }
 
     // Without a transition the outlet is just being built
     _reportMoving(afterFrame: !animate);
   }
 
   // ...........................................................................
-  _Layer _createLayer(GgRouteTreeNode start, {required bool animate}) => _Layer(
-    start: start,
-    enter: _createController(isCompleted: !animate),
-  );
+  /// Puts a new layer over all others, also over closing ones.
+  ///
+  /// One that comes back because a layer within it is closed is the exception.
+  /// For the user it was below all the time: it is there at once, and the
+  /// closing layer uncovers it.
+  _Layer _addLayer(GgRouteTreeNode start, {required bool animate}) {
+    final above = _layers.indexWhere((e) => e.start.ancestors.contains(start));
+    final isBelow = above >= 0;
+    final layer = _Layer(
+      start: start,
+      enter: _createController(isCompleted: !animate || isBelow),
+      curve: widget.curve,
+    );
+    _layers.insert(isBelow ? above : _layers.length, layer);
+    return layer;
+  }
 
   // ...........................................................................
   void _openLayer(_Layer layer) {
     layer.isClosing = false;
+    if (layer.isCovered) {
+      layer.isCovered = false;
+      layer.enter.value = 1;
+    }
     if (!layer.enter.isCompleted) {
       _run(layer.enter.forward());
     }
   }
 
   // ...........................................................................
-  void _closeLayer(_Layer layer) {
+  void _closeLayer(_Layer layer, {required bool isCovered}) {
     if (layer.isClosing) {
       return;
     }
 
-    layer.isClosing = true;
+    layer
+      ..isClosing = true
+      ..isCovered = isCovered;
     unawaited(
       layer.enter.reverse().then((_) {
         if (mounted && layer.isClosing && _layers.contains(layer)) {
@@ -530,7 +563,7 @@ class _GgRouteOutletState extends State<GgRouteOutlet>
         context,
         GgRouteTransition(
           node: layer.start,
-          entering: _curved(layer.enter),
+          entering: layer.isCovered ? kAlwaysCompleteAnimation : layer.entering,
           leaving: kAlwaysDismissedAnimation,
         ),
         Stack(
