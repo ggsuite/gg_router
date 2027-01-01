@@ -43,6 +43,8 @@ flowchart LR
   in the tree: it goes right below that one
 - It is there at once and does not slide in. The closing layer uncovers it
 - It can be used from the first frame on, for a closing layer takes no touches
+- The same holds the other way round. While a layer beside a page is opened, the
+  page stands still until it is covered. Before, it slid away at the same time
 - The layers that are on the screen keep their order. So a layer that is opened
   again while it slides out turns around, and the page stays below it
 
@@ -59,12 +61,13 @@ flowchart LR
 
 - A page is below a layer beside it that is opened, closed, or opened again
   while it closes, and takes touches at once
+- The page stands still in both directions, also when the user turns around in
+  the middle
 - A layer that comes back goes between the ones above and below it
 - A layer has made the same way after a quarter of the time, in both directions
 - All tests from before pass unchanged
 
 ## Open Points
 
-- While a layer beside a page is opened, the page leaves with the
-  `layerTransition` of the region. Let that transition keep the region still if
-  the page shall not move
+- A layer that is opened again while it closes speeds up slowly, for it keeps the
+  curve it is on. Another curve would let it jump

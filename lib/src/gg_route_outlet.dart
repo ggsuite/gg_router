@@ -255,6 +255,10 @@ class _Layer {
   final List<_Page> pages = [];
   bool isClosing = false;
 
+  /// Is it closing because a layer within it was opened? It stands still then,
+  /// until that one covers it.
+  bool isCovered = false;
+
   /// The page that is or becomes visible
   _Page get page => pages.lastWhere((e) => !e.isLeaving);
 
@@ -372,7 +376,13 @@ class _GgRouteOutletState extends State<GgRouteOutlet>
       next.add(layer);
     }
 
-    old.where((e) => !next.contains(e)).forEach(_closeLayer);
+    for (final layer in old.where((e) => !next.contains(e))) {
+      final start = layer.start;
+      _closeLayer(
+        layer,
+        isCovered: next.any((e) => e.start.ancestors.contains(start)),
+      );
+    }
 
     // Without a transition the outlet is just being built
     _reportMoving(afterFrame: !animate);
@@ -399,18 +409,24 @@ class _GgRouteOutletState extends State<GgRouteOutlet>
   // ...........................................................................
   void _openLayer(_Layer layer) {
     layer.isClosing = false;
+    if (layer.isCovered) {
+      layer.isCovered = false;
+      layer.enter.value = 1;
+    }
     if (!layer.enter.isCompleted) {
       _run(layer.enter.forward());
     }
   }
 
   // ...........................................................................
-  void _closeLayer(_Layer layer) {
+  void _closeLayer(_Layer layer, {required bool isCovered}) {
     if (layer.isClosing) {
       return;
     }
 
-    layer.isClosing = true;
+    layer
+      ..isClosing = true
+      ..isCovered = isCovered;
     unawaited(
       layer.enter.reverse().then((_) {
         if (mounted && layer.isClosing && _layers.contains(layer)) {
@@ -547,7 +563,7 @@ class _GgRouteOutletState extends State<GgRouteOutlet>
         context,
         GgRouteTransition(
           node: layer.start,
-          entering: layer.entering,
+          entering: layer.isCovered ? kAlwaysCompleteAnimation : layer.entering,
           leaving: kAlwaysDismissedAnimation,
         ),
         Stack(

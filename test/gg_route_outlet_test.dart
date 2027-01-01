@@ -613,6 +613,7 @@ void main() {
       await go(tester, () => root.navigateTo('/settings'));
       await half(tester);
       expect(shown(tester), ['/home', '/settings']);
+      expect(offsetOf(tester, '/home'), Offset.zero);
       expect(offsetOf(tester, '/settings').dy, closeTo(height / 2, 1));
       await tester.pumpAndSettle();
       expect(shown(tester), ['/settings']);
@@ -645,6 +646,24 @@ void main() {
       await tester.pumpAndSettle();
       expect(shown(tester), ['/settings']);
       expect(_Page.created, ['/settings', '/home']);
+    });
+
+    testLayers('keeps the page still when the user turns around', (
+      tester,
+    ) async {
+      root.navigateTo('/home');
+      await tester.pumpWidget(outlet());
+      await go(tester, () => root.navigateTo('/settings'));
+      await half(tester);
+      await go(tester, () => root.navigateTo('/home'));
+      await tester.pump(duration ~/ 4);
+      expect(shown(tester), ['/home', '/settings']);
+      expect(offsetOf(tester, '/home'), Offset.zero);
+      expect(offsetOf(tester, '/settings').dy, closeTo(height * 3 / 4, 1));
+      await tester.pumpAndSettle();
+      expect(shown(tester), ['/home']);
+      expect(_Page.created, ['/home', '/settings']);
+      expect(moving, [true, false]);
     });
 
     testLayers('puts a layer that comes back between the others', (

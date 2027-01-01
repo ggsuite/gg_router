@@ -479,8 +479,9 @@ returns true lies over the page it was opened from. It slides in from the
 bottom, and back when it is closed. The pages behind keep their state.
 
 A layer may also lie beside a page instead of below it in the tree. The page
-then leaves the screen while the layer is open. It is there again as soon as the
-layer is closed, and the layer slides out over it.
+then stands still until the layer covers it, and leaves the screen while the
+layer is open. It is there again as soon as the layer is closed, and the layer
+slides out over it.
 
 ~~~dart
 GgRouteOutlet(
