@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Uncover the page below a closing layer, close layers faster
+
 ## 4.2.0 - 2026-12-23
 
 ### Changed
@@ -260,6 +266,7 @@ tree be managed outside the widget hierarchy.
 - They must get the name `*INDEX*.
 
 - Renamed several identifiers.
+
 
 ## 1.0.0-beta.4 - 2021-03-13
 
